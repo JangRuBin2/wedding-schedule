@@ -2,6 +2,7 @@ import Link from "next/link";
 import { scoped } from "@/lib/tenant";
 import { getCategories } from "@/lib/categories";
 import { budgetSummary, stackPct } from "@/lib/budget";
+import { ALL_GROUPS, budgetHref, groupOf, groupsOf } from "@/lib/budget-groups";
 import { colorOf, soft } from "@/lib/meta";
 import { won } from "@/lib/money";
 import { CategoryDot } from "@/components/CategoryDot";
@@ -13,17 +14,23 @@ export const dynamic = "force-dynamic";
 
 const listOf = (cat: string) => `/expenses?cat=${encodeURIComponent(cat)}`;
 
-/** 예산 (보기). 카테고리별 예산은 작성 화면에서, 돈은 '결제·지출' 한 가지 기록에서 쌓임 (냈어요 = 지출, 아직 = 결제 예정) */
-export default async function BudgetPage() {
+/** 예산 (보기). 카테고리별 예산은 작성 화면에서, 돈은 '결제·지출' 한 가지 기록에서 쌓임 (냈어요 = 지출, 아직 = 결제 예정). ?group= 이면 그 분류만 */
+export default async function BudgetPage({ searchParams }: { searchParams: Promise<{ group?: string | string[] }> }) {
   const db = await scoped();
   const now = new Date();
-  const [cats, all] = await Promise.all([
+  const [sp, allCats, everything] = await Promise.all([
+    searchParams,
     getCategories(),
     db.expense.findMany({
       orderBy: [{ date: "asc" }, { createdAt: "asc" }],
       include: { event: { select: { title: true } }, _count: { select: { receipts: { where: { ready: true } } } } },
     }),
   ]);
+  const groups = groupsOf(allCats);
+  const group = groups.find((g) => g === sp.group) ?? null;
+  const cats = group ? allCats.filter((c) => groupOf(c) === group) : allCats;
+  const all = group ? everything.filter((x) => cats.some((c) => c.name === x.category)) : everything;
+  const editHref = budgetHref(group, "/budget/edit");
   const sum = budgetSummary(
     cats,
     all.map((x) => ({ amount: x.amount, done: x.paid, category: x.category })),
@@ -42,7 +49,7 @@ export default async function BudgetPage() {
       <header className="flex items-center justify-between pt-2">
         <h1 className="text-[22px] font-bold">예산</h1>
         <span className="flex items-center gap-3">
-          <Link href="/budget/edit" className="text-[13px] font-semibold text-sub">
+          <Link href={editHref} className="text-[13px] font-semibold text-sub">
             예산 설정
           </Link>
           <Link href="/expenses/new" className="btn !px-3 !py-1.5 text-[13px]">
@@ -51,9 +58,24 @@ export default async function BudgetPage() {
         </span>
       </header>
 
+      {groups.length > 1 && (
+        <nav aria-label="예산 분류" className="flex flex-wrap gap-2">
+          {[null, ...groups].map((g) => (
+            <Link
+              key={g ?? ALL_GROUPS}
+              href={budgetHref(g)}
+              aria-current={g === group ? "page" : undefined}
+              className={`chip ${g === group ? "!border-pink !bg-blush !text-ink" : ""}`}
+            >
+              {g ?? ALL_GROUPS}
+            </Link>
+          ))}
+        </nav>
+      )}
+
       <section className="hero space-y-4 p-5">
         <div>
-          <p className="text-[13px] text-sub">총예산</p>
+          <p className="text-[13px] text-sub">{group ? `${group} 총예산` : "총예산"}</p>
           <p className="num text-[28px] leading-tight font-bold">{sum.total ? won(sum.total) : "미설정"}</p>
         </div>
         {sum.total > 0 && <UsageBar rows={sum.rows} total={sum.total} />}
@@ -65,7 +87,7 @@ export default async function BudgetPage() {
       </section>
 
       {sum.total === 0 && (
-        <Link href="/budget/edit" className="card block text-[14px] text-sub">
+        <Link href={editHref} className="card block text-[14px] text-sub">
           예산을 설정하면 지출과 잔액을 한눈에 볼 수 있어요 <b className="font-semibold text-save">예산 설정하기 ›</b>
         </Link>
       )}
@@ -127,7 +149,7 @@ export default async function BudgetPage() {
         <h2 className="section-title">
           최근 지출
           <Link href="/expenses" className="text-[12px] font-semibold text-save">
-            결제·지출 내역 {all.length > 0 && <span className="num">{all.length}건</span>} ›
+            결제·지출 내역 {everything.length > 0 && <span className="num">{everything.length}건</span>} ›
           </Link>
         </h2>
         {recent.length > 0 ? (

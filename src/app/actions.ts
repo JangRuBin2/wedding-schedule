@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { addDays, fromTime, fromYmd } from "@/lib/dates";
 import { parseWon } from "@/lib/money";
 import { checkPlan } from "@/lib/allocate";
+import { budgetHref, cleanGroup, groupOf } from "@/lib/budget-groups";
 import { THEME_COOKIE } from "@/lib/theme";
 import { blobsOfEvents, deleteBlobs, storeFileToBlob, storeImage, storePhoto } from "@/lib/photos";
 import { cleanName, fileMime, MAX_FILE } from "@/lib/attach";
@@ -704,10 +705,11 @@ export async function addCategory(form: FormData) {
 }
 
 /**
- * 예산 설정 화면에서 이름만 적어 바로 카테고리 추가. 색은 아직 안 쓴 색부터 골라 줌.
+ * 예산 설정·작성 화면에서 이름만 적어 바로 카테고리 추가. 색은 아직 안 쓴 색부터 골라 줌.
+ * rawGroup 은 예산 분류 (예산 설정에서 보고 있던 분류). 없으면 기본 분류.
  * 화면을 떠나지 않고 슬라이더 목록에 붙여야 해서 이동(redirect) 없이 만든 카테고리를 돌려줌
  */
-export async function addBudgetCategory(rawName: string): Promise<{ id: string; name: string; color: string; budget: number }> {
+export async function addBudgetCategory(rawName: string, rawGroup?: string): Promise<{ id: string; name: string; color: string; budget: number }> {
   const db = await scoped();
   const name = String(rawName ?? "").trim().slice(0, 20);
   if (!name) throw new Error("카테고리 이름을 입력해 주세요");
@@ -719,7 +721,7 @@ export async function addBudgetCategory(rawName: string): Promise<{ id: string; 
   const fallback = cats.find((c) => c.name === FALLBACK_CATEGORY);
   const last = Math.max(0, ...cats.filter((c) => c.name !== FALLBACK_CATEGORY).map((c) => c.order));
   const [created] = await db.$transaction([
-    db.category.create({ data: { name, color, order: last + 1 } }),
+    db.category.create({ data: { name, color, order: last + 1, budgetGroup: cleanGroup(rawGroup) } }),
     ...(fallback && fallback.order <= last + 1 ? [db.category.update({ where: { id: fallback.id }, data: { order: last + 2 } })] : []),
   ]);
   refresh();
@@ -736,7 +738,8 @@ export async function updateCategory(form: FormData) {
   if (!name) return;
   if (name !== cat.name && (await db.category.findFirst({ where: { name } }))) throw new Error(`'${name}' 카테고리가 이미 있어요`);
   await db.$transaction([
-    db.category.update({ where: { id: cat.id }, data: { name, color } }),
+    // 분류가 비어 있으면 이름으로 정해지니까, 이름을 바꿔도 분류가 안 바뀌게 지금 분류를 적어 둠
+    db.category.update({ where: { id: cat.id }, data: { name, color, budgetGroup: groupOf(cat) } }),
     db.event.updateMany({ where: { category: cat.name }, data: { category: name } }),
     db.expense.updateMany({ where: { category: cat.name }, data: { category: name } }),
     db.expenseGroup.updateMany({ where: { category: cat.name }, data: { category: name } }),
@@ -763,19 +766,23 @@ export async function deleteCategory(id: string) {
 // ── 예산 ──
 
 /**
- * 예산 나누기 저장. 카테고리별 금액(만 원 정수)을 받아 원으로 저장.
+ * 예산 나누기 저장. 카테고리별 금액(만 원 정수)과 분류를 받아 금액은 원으로 저장. 끝나면 back 분류의 예산 탭으로.
  * 화면에서 막아도 여기서 다시 확인 (총예산 100만 원 이상, 만 원 단위, 모르는 카테고리는 무시)
  */
-export async function saveBudgetPlan(plan: { id: string; man: number }[]) {
+export async function saveBudgetPlan(plan: { id: string; man: number; group: string }[], back?: string | null) {
   const db = await scoped();
   const cats = await getCategories();
-  const byId = new Map((Array.isArray(plan) ? plan : []).map((p) => [String(p?.id), Number(p?.man)]));
-  const amounts = cats.map((c) => byId.get(c.id) ?? 0);
+  const byId = new Map((Array.isArray(plan) ? plan : []).map((p) => [String(p?.id), { man: Number(p?.man), group: cleanGroup(p?.group) }]));
+  const amounts = cats.map((c) => byId.get(c.id)?.man ?? 0);
   const problem = checkPlan(amounts);
   if (problem) throw new Error(problem);
-  await db.$transaction(cats.map((c, i) => db.category.update({ where: { id: c.id }, data: { budget: amounts[i] * 10_000 } })));
+  await db.$transaction(
+    cats.map((c, i) =>
+      db.category.update({ where: { id: c.id }, data: { budget: amounts[i] * 10_000, budgetGroup: byId.get(c.id)?.group ?? c.budgetGroup } }),
+    ),
+  );
   refresh();
-  redirect("/budget");
+  redirect(budgetHref(cleanGroup(back)));
 }
 
 // ── 커플 멤버 (카카오 로그인) ──
