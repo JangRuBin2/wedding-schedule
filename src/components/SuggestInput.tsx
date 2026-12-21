@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { DragScroll } from "./DragScroll";
 
 /**
  * 추천어가 있는 입력 칸. 예전엔 <datalist> 를 썼는데, 안드로이드 크롬에서 칸에 포커스만 가도
@@ -56,7 +57,7 @@ export function SuggestInput({
       />
       {list.length > 0 && (
         // 한 줄로 옆으로 밀어 보기. 화면 끝까지 닿게 카드 안쪽 여백만큼 바깥으로 빼고 다시 채움
-        <div className="-mx-[18px] flex gap-1.5 overflow-x-auto px-[18px] pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <DragScroll className="-mx-[18px] flex gap-1.5 overflow-x-auto px-[18px] pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {list.map((s) => (
             <button
               key={s}
@@ -69,7 +70,7 @@ export function SuggestInput({
               {s}
             </button>
           ))}
-        </div>
+        </DragScroll>
       )}
     </>
   );
