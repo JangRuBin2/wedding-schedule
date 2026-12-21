@@ -50,6 +50,12 @@ export function movePct(pct: number[], index: number, value: number, locked: boo
   return pct.map((p, i) => (i === index ? v : locked[i] ? p : freeSum > 0 ? (p / freeSum) * rest : rest / free.length));
 }
 
+/** 카테고리 금액들(만 원)에서 총예산·비율을 다시 구함 (카테고리가 다른 분류로 옮겨 가거나 들어왔을 때) */
+export function planOf(names: string[], amountsMan: number[]): { total: number; pct: number[] } {
+  const total = amountsMan.reduce((a, b) => a + b, 0);
+  return { total, pct: total ? amountsMan.map((a) => (a / total) * 100) : recommendedPct(names) };
+}
+
 /** 저장 전에 서버에서 다시 확인. 문제가 있으면 이유를, 괜찮으면 null */
 export function checkPlan(amountsMan: number[]): string | null {
   if (amountsMan.some((a) => !Number.isInteger(a) || a < 0)) return "금액은 만 원 단위로 입력해 주세요";

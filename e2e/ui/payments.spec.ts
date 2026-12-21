@@ -136,3 +136,47 @@ test("수정 화면에서 잔금을 더하고, 저장된 결제를 지울 수 �
   await waitForHeading(page, "결제·지출 내역");
   await expect(page.getByText("헤어 메이크업")).toHaveCount(0);
 });
+
+test("기록 화면을 떠나지 않고 카테고리를 추가해 그 카테고리로 저장한다", async ({ page, context }) => {
+  const couple = await createCouple();
+  await loginAs(context, couple.owner);
+  await gotoNewExpense(page);
+  await fillNewExpense(page, "냉장고", [{ amount: "1500000" }]);
+  await page.getByRole("button", { name: "+ 카테고리" }).click();
+  await page.getByLabel("새 카테고리 이름").fill("혼수");
+  await page.getByLabel("새 카테고리 이름").press("Enter");
+  await expect(page.getByRole("radio", { name: "혼수" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "혼수" })).toHaveCount(1);
+  // 적던 내용은 그대로
+  await expect(page).toHaveURL(/\/expenses\/new/);
+  await expect(page.locator("#expense-title")).toHaveValue("냉장고");
+  await expect(page.locator("#expense-amount")).toHaveValue("1,500,000");
+  await clickSaveExpense(page, "냉장고");
+  await gotoBudget(page);
+  await expect(categoryRow(page, "혼수")).toContainText("150만 원");
+});
+
+test("추천 항목 칩을 마우스로 끌거나 휠로 옆으로 넘길 수 있다", async ({ page, context, isMobile }) => {
+  test.skip(isMobile, "터치는 브라우저 스크롤 그대로");
+  const couple = await createCouple();
+  await loginAs(context, couple.owner);
+  await gotoNewExpense(page);
+  const chip = page.getByRole("button", { name: "웨딩홀", exact: true });
+  const row = chip.locator("..");
+  const left = () => row.evaluate((el) => el.scrollLeft);
+  const box = (await chip.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 150, y, { steps: 5 });
+  await page.mouse.up();
+  expect(await left()).toBeGreaterThan(100);
+  // 끌기만 했으면 칸에 채워지지 않음
+  await expect(page.locator("#expense-title")).toHaveValue("");
+  const before = await left();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(left).toBeGreaterThan(before);
+  // 그냥 누르면 채워짐
+  await page.getByRole("button", { name: "스냅", exact: true }).click();
+  await expect(page.locator("#expense-title")).toHaveValue("스냅");
+});

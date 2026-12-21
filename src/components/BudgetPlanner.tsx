@@ -2,47 +2,142 @@
 import { useMemo, useState, useTransition } from "react";
 import { addBudgetCategory, saveBudgetPlan } from "@/app/actions";
 import { FALLBACK_CATEGORY } from "@/lib/meta";
-import { allocate, MAX_TOTAL_MAN, MIN_TOTAL_MAN, movePct, recommendedPct, setAmount } from "@/lib/allocate";
+import { allocate, MAX_TOTAL_MAN, MIN_TOTAL_MAN, movePct, planOf, recommendedPct, setAmount } from "@/lib/allocate";
+import { cleanGroup, DEFAULT_GROUPS, MAX_GROUP_NAME } from "@/lib/budget-groups";
 
 type Cat = { id: string; name: string; color: string; budget: number };
+/** 분류 하나의 예산: 총예산(만 원)과 카테고리별 비율·고정 (categories 와 같은 순서) */
+type Plan = { group: string; categories: Cat[]; total: number; pct: number[]; locked: boolean[] };
+
+/** '기타'는 늘 맨 끝이라 새로 들어온 카테고리는 그 앞에 (서버 순서와 같게) */
+const insertAt = (cats: Cat[]) => {
+  const at = cats.findIndex((c) => c.name === FALLBACK_CATEGORY);
+  return at < 0 ? cats.length : at;
+};
+const insert = <T,>(arr: T[], pos: number, v: T) => [...arr.slice(0, pos), v, ...arr.slice(pos)];
+
+function initialPlans(cats: (Cat & { group: string })[]): Plan[] {
+  const groups = [...new Set<string>([...DEFAULT_GROUPS, ...cats.map((c) => c.group)])];
+  return groups.map((group) => {
+    const categories = cats.filter((c) => c.group === group);
+    const total = Math.round(categories.reduce((s, c) => s + c.budget, 0) / 10_000);
+    const pct = total ? categories.map((c) => (c.budget / 10_000 / total) * 100) : recommendedPct(categories.map((c) => c.name));
+    return { group, categories, total, pct, locked: categories.map(() => false) };
+  });
+}
 
 /**
- * 예산 나누기 (작성 화면). 총예산(만 원)을 적고 카테고리마다 슬라이더로 비율을 정함.
- * 하나를 올리면 잠그지 않은 나머지가 비율대로 줄어서 합계는 늘 100%, 금액 합계는 늘 총예산과 같음.
- * 금액을 직접 적으면 그 칸이 고정됨(setAmount). 맨 아래에서 카테고리를 이름만 적어 바로 추가.
- * 총예산은 100만 원부터
+ * 예산 나누기 (작성 화면). 분류(결혼식·신혼집 …)를 골라 그 분류의 총예산(만 원)을 적고 카테고리마다 슬라이더로 비율을 정함.
+ * 하나를 올리면 잠그지 않은 나머지가 비율대로 줄어서 분류 안 합계는 늘 100%, 금액 합계는 늘 그 분류 총예산과 같음.
+ * 금액을 직접 적으면 그 칸이 고정됨(setAmount). 맨 아래에서 카테고리를 이름만 적어 바로 추가하거나 다른 분류에서 가져옴(금액도 같이).
+ * 모든 분류를 한 번에 저장. 분류를 합친 총예산은 100만 원부터
  */
-export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }) {
-  const [categories, setCategories] = useState(initialCats);
+export function BudgetPlanner({ categories: initialCats, from }: { categories: (Cat & { group: string })[]; from: string | null }) {
+  const [plans, setPlans] = useState<Plan[]>(() => initialPlans(initialCats));
+  const [active, setActive] = useState<string>(from ?? DEFAULT_GROUPS[0]);
+  const plan = plans.find((p) => p.group === active) ?? plans[0];
+  const { categories, total, pct, locked } = plan;
   const names = categories.map((c) => c.name);
-  const initialTotal = Math.round(initialCats.reduce((s, c) => s + c.budget, 0) / 10_000);
-  const [total, setTotal] = useState(initialTotal);
-  const [pct, setPct] = useState<number[]>(() =>
-    initialTotal ? initialCats.map((c) => (c.budget / 10_000 / initialTotal) * 100) : recommendedPct(initialCats.map((c) => c.name)),
-  );
-  const [locked, setLocked] = useState<boolean[]>(() => initialCats.map(() => false));
+  /** 지금 보는 분류만 고침 */
+  const patch = (fn: (p: Plan) => Partial<Plan>) => setPlans((ps) => ps.map((p) => (p.group === plan.group ? { ...p, ...fn(p) } : p)));
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
   const [newName, setNewName] = useState("");
   const [adding, startAdding] = useTransition();
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [newGroup, setNewGroup] = useState("");
 
   const amounts = useMemo(() => allocate(total, pct), [total, pct]);
-  const tooSmall = total > 0 && total < MIN_TOTAL_MAN;
-  const tooBig = total > MAX_TOTAL_MAN;
+  // 카테고리가 없는 분류에 적은 총예산은 저장할 곳이 없어서 합계에서 뺌
+  const grand = plans.reduce((s, p) => s + (p.categories.length ? p.total : 0), 0);
+  const tooSmall = grand > 0 && grand < MIN_TOTAL_MAN;
+  const tooBig = grand > MAX_TOTAL_MAN;
+  const others = plans.filter((p) => p.group !== plan.group && p.categories.length > 0);
+
+  const addGroup = () => {
+    const g = cleanGroup(newGroup);
+    if (!g) return setError("다른 분류 이름을 입력해 주세요");
+    setPlans((ps) => (ps.some((p) => p.group === g) ? ps : [...ps, { group: g, categories: [], total: 0, pct: [], locked: [] }]));
+    setActive(g);
+    setNewGroup("");
+    setGroupOpen(false);
+    setError("");
+  };
+
+  /** 다른 분류의 카테고리를 지금 분류로. 금액은 그대로 따라오고 두 분류의 총예산이 그만큼 바뀜 */
+  const bring = (id: string) => {
+    const src = plans.find((p) => p.categories.some((c) => c.id === id));
+    if (!src || src.group === plan.group) return;
+    const i = src.categories.findIndex((c) => c.id === id);
+    const cat = src.categories[i];
+    const srcAmounts = allocate(src.total, src.pct);
+    const drop = <T,>(arr: T[]) => arr.filter((_, j) => j !== i);
+    const pos = cat.name === FALLBACK_CATEGORY ? categories.length : insertAt(categories);
+    const left = drop(src.categories);
+    const joined = insert(categories, pos, cat);
+    setPlans((ps) =>
+      ps.map((p) =>
+        p.group === src.group
+          ? { ...p, categories: left, locked: drop(src.locked), ...planOf(left.map((c) => c.name), drop(srcAmounts)) }
+          : p.group === plan.group
+            ? { ...p, categories: joined, locked: insert(locked, pos, false), ...planOf(joined.map((c) => c.name), insert(amounts, pos, srcAmounts[i])) }
+            : p,
+      ),
+    );
+    setChanged(true);
+  };
 
   return (
     <div className="space-y-5">
+      <fieldset>
+        <legend className="label mb-1.5">분류</legend>
+        <div className="flex flex-wrap gap-2">
+          {plans.map((p) => (
+            <label key={p.group} className="chip">
+              <input type="radio" name="budget-group" value={p.group} checked={p.group === plan.group} onChange={() => setActive(p.group)} />
+              {p.group}
+            </label>
+          ))}
+          <button type="button" onClick={() => setGroupOpen((o) => !o)} aria-expanded={groupOpen} className="chip !bg-transparent !text-save">
+            + 분류
+          </button>
+        </div>
+        {groupOpen && (
+          <form
+            className="mt-2.5 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              addGroup();
+            }}
+          >
+            <input
+              value={newGroup}
+              onChange={(e) => setNewGroup(e.target.value)}
+              placeholder="새 분류 (예: 신혼여행)"
+              maxLength={MAX_GROUP_NAME}
+              autoFocus
+              aria-label="새 분류 이름"
+              className="input min-w-0 flex-1"
+            />
+            <button type="submit" disabled={!newGroup.trim()} className="btn-ghost shrink-0 !bg-save-soft !py-[12px] !text-save disabled:opacity-50">
+              + 추가
+            </button>
+          </form>
+        )}
+      </fieldset>
+
       <div className="flex items-end gap-2">
         <label className="min-w-0 flex-1 space-y-1.5">
-          <span className="label">총예산</span>
+          <span className="label">{plan.group} 총예산</span>
           <span className="relative block">
             <input
               inputMode="numeric"
               value={total ? total.toLocaleString("ko-KR") : ""}
               placeholder="예: 5,000"
               onChange={(e) => {
-                setTotal(Math.min(MAX_TOTAL_MAN * 10, Number(e.target.value.replace(/[^\d]/g, "")) || 0));
+                const man = Math.min(MAX_TOTAL_MAN * 10, Number(e.target.value.replace(/[^\d]/g, "")) || 0);
+                patch(() => ({ total: man }));
                 setChanged(true);
               }}
               aria-invalid={tooSmall || tooBig}
@@ -55,8 +150,7 @@ export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }
           type="button"
           className="btn-ghost !bg-save-soft !py-[12px] !text-save"
           onClick={() => {
-            setPct(recommendedPct(names));
-            setLocked(categories.map(() => false));
+            patch(() => ({ pct: recommendedPct(names), locked: categories.map(() => false) }));
             setChanged(true);
           }}
         >
@@ -77,9 +171,7 @@ export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }
                 value={amounts[i]}
                 onCommit={(man) => {
                   const r = setAmount(total, pct, locked, i, man);
-                  setTotal(r.total);
-                  setPct(r.pct);
-                  setLocked(r.locked);
+                  patch(() => r);
                   setChanged(true);
                 }}
               />
@@ -93,7 +185,8 @@ export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }
                 value={Math.round(pct[i])}
                 disabled={locked[i]}
                 onChange={(e) => {
-                  setPct((prev) => movePct(prev, i, Number(e.target.value), locked));
+                  const v = Number(e.target.value);
+                  patch((p) => ({ pct: movePct(p.pct, i, v, p.locked) }));
                   setChanged(true);
                 }}
                 aria-label={`${c.name} 비율`}
@@ -103,7 +196,7 @@ export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }
               <span className="num w-9 shrink-0 text-right text-[12px] text-sub">{Math.round(pct[i])}%</span>
               <button
                 type="button"
-                onClick={() => setLocked((prev) => prev.map((l, j) => (j === i ? !l : l)))}
+                onClick={() => patch((p) => ({ locked: p.locked.map((l, j) => (j === i ? !l : l)) }))}
                 aria-pressed={locked[i]}
                 className={`w-10 shrink-0 text-right text-[11px] font-semibold ${locked[i] ? "text-save" : "text-faint"}`}
                 title="고정하면 다른 항목을 움직여도 바뀌지 않아요"
@@ -114,6 +207,7 @@ export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }
           </li>
         ))}
       </ul>
+      {categories.length === 0 && <p className="text-[14px] text-sub">아직 카테고리가 없어요. 아래에서 추가하거나 다른 분류에서 가져오세요</p>}
 
       <form
         className="flex gap-2 border-t border-line pt-4"
@@ -124,14 +218,13 @@ export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }
           startAdding(async () => {
             setError("");
             try {
-              const cat = await addBudgetCategory(name);
-              // '기타'는 늘 맨 끝이라 그 앞에 끼움 (서버 순서와 같게)
-              const at = categories.findIndex((c) => c.name === FALLBACK_CATEGORY);
-              const pos = at < 0 ? categories.length : at;
-              const ins = <T,>(arr: T[], v: T) => [...arr.slice(0, pos), v, ...arr.slice(pos)];
-              setCategories((prev) => ins(prev, cat));
-              setPct((prev) => ins(prev, 0));
-              setLocked((prev) => ins(prev, false));
+              const cat = await addBudgetCategory(name, plan.group);
+              patch((p) => {
+                const pos = insertAt(p.categories);
+                const next = insert(p.categories, pos, cat);
+                // 비어 있던 분류의 첫 카테고리면 그 분류 예산을 다 가짐
+                return { categories: next, pct: p.categories.length ? insert(p.pct, pos, 0) : [100], locked: insert(p.locked, pos, false) };
+              });
               setNewName("");
             } catch (err) {
               setError(err instanceof Error ? err.message : "카테고리를 추가하지 못했어요");
@@ -151,17 +244,42 @@ export function BudgetPlanner({ categories: initialCats }: { categories: Cat[] }
           {adding ? "추가 중…" : "+ 추가"}
         </button>
       </form>
+      {others.length > 0 && (
+        <select value="" onChange={(e) => bring(e.target.value)} aria-label="다른 분류에서 가져오기" className="select w-full">
+          <option value="">다른 분류에서 카테고리 가져오기</option>
+          {others.map((p) => (
+            <optgroup key={p.group} label={p.group}>
+              {p.categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      )}
+      {others.length > 0 && (
+        <p className="flex items-baseline justify-between px-1 text-[13px]">
+          <span className="text-sub">모든 분류 합계</span>
+          <span className="num font-semibold">{grand.toLocaleString("ko-KR")}만 원</span>
+        </p>
+      )}
 
       {error && <p className="text-[13px] font-semibold text-spend">{error}</p>}
       <button
         type="button"
         className="btn w-full disabled:opacity-50"
-        disabled={pending || !changed || total < MIN_TOTAL_MAN || tooBig}
+        disabled={pending || !changed || grand < MIN_TOTAL_MAN || tooBig}
         onClick={() =>
           start(async () => {
             setError("");
             try {
-              await saveBudgetPlan(categories.map((c, i) => ({ id: c.id, man: amounts[i] })));
+              const all = plans.flatMap((p) => {
+                const man = allocate(p.total, p.pct);
+                return p.categories.map((c, i) => ({ id: c.id, man: man[i], group: p.group }));
+              });
+              // 분류를 보다가 왔으면 지금 고친 분류로, 전체를 보다가 왔으면 전체로
+              await saveBudgetPlan(all, from && plan.group);
             } catch (e) {
               if (e instanceof Error && !e.message.includes("NEXT_REDIRECT")) setError(e.message);
               else throw e;
