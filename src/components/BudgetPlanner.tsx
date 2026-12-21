@@ -1,9 +1,9 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
-import { addBudgetCategory, saveBudgetPlan } from "@/app/actions";
+import { addBudgetCategory, renameBudgetGroup, saveBudgetPlan } from "@/app/actions";
 import { FALLBACK_CATEGORY } from "@/lib/meta";
 import { allocate, MAX_TOTAL_MAN, MIN_TOTAL_MAN, movePct, planOf, recommendedPct, setAmount } from "@/lib/allocate";
-import { cleanGroup, DEFAULT_GROUPS, MAX_GROUP_NAME } from "@/lib/budget-groups";
+import { cleanGroup, groupsOf, MAX_GROUP_NAME } from "@/lib/budget-groups";
 
 type Cat = { id: string; name: string; color: string; budget: number };
 /** 분류 하나의 예산: 총예산(만 원)과 카테고리별 비율·고정 (categories 와 같은 순서) */
@@ -17,7 +17,7 @@ const insertAt = (cats: Cat[]) => {
 const insert = <T,>(arr: T[], pos: number, v: T) => [...arr.slice(0, pos), v, ...arr.slice(pos)];
 
 function initialPlans(cats: (Cat & { group: string })[]): Plan[] {
-  const groups = [...new Set<string>([...DEFAULT_GROUPS, ...cats.map((c) => c.group)])];
+  const groups = groupsOf(cats.map((c) => ({ name: c.name, budgetGroup: c.group })));
   return groups.map((group) => {
     const categories = cats.filter((c) => c.group === group);
     const total = Math.round(categories.reduce((s, c) => s + c.budget, 0) / 10_000);
@@ -34,7 +34,9 @@ function initialPlans(cats: (Cat & { group: string })[]): Plan[] {
  */
 export function BudgetPlanner({ categories: initialCats, from }: { categories: (Cat & { group: string })[]; from: string | null }) {
   const [plans, setPlans] = useState<Plan[]>(() => initialPlans(initialCats));
-  const [active, setActive] = useState<string>(from ?? DEFAULT_GROUPS[0]);
+  const [active, setActive] = useState<string>(from ?? plans[0].group);
+  // 분류를 보다가 왔는지 (저장 뒤 돌아갈 곳). 이름을 바꾸면 from 은 없는 분류가 되니까 처음 값을 기억
+  const [fromGroup] = useState(!!from);
   const plan = plans.find((p) => p.group === active) ?? plans[0];
   const { categories, total, pct, locked } = plan;
   const names = categories.map((c) => c.name);
@@ -45,8 +47,10 @@ export function BudgetPlanner({ categories: initialCats, from }: { categories: (
   const [pending, start] = useTransition();
   const [newName, setNewName] = useState("");
   const [adding, startAdding] = useTransition();
-  const [groupOpen, setGroupOpen] = useState(false);
-  const [newGroup, setNewGroup] = useState("");
+  // 분류 이름 칸: 추가하는 중인지 바꾸는 중인지
+  const [groupForm, setGroupForm] = useState<"add" | "rename" | null>(null);
+  const [groupName, setGroupName] = useState("");
+  const [renaming, startRenaming] = useTransition();
 
   const amounts = useMemo(() => allocate(total, pct), [total, pct]);
   // 카테고리가 없는 분류에 적은 총예산은 저장할 곳이 없어서 합계에서 뺌
@@ -55,13 +59,35 @@ export function BudgetPlanner({ categories: initialCats, from }: { categories: (
   const tooBig = grand > MAX_TOTAL_MAN;
   const others = plans.filter((p) => p.group !== plan.group && p.categories.length > 0);
 
+  const openGroupForm = (mode: "add" | "rename") => {
+    setGroupForm((m) => (m === mode ? null : mode));
+    setGroupName(mode === "rename" ? plan.group : "");
+    setError("");
+  };
+  const renameGroup = () => {
+    const g = cleanGroup(groupName);
+    const old = plan.group;
+    if (!g) return setError("다른 분류 이름을 입력해 주세요");
+    if (g === old) return setGroupForm(null);
+    if (plans.some((p) => p.group === g)) return setError(`'${g}' 분류가 이미 있어요`);
+    setError("");
+    startRenaming(async () => {
+      try {
+        await renameBudgetGroup(old, g);
+        setPlans((ps) => ps.map((p) => (p.group === old ? { ...p, group: g } : p)));
+        setActive(g);
+        setGroupForm(null);
+      } catch {
+        setError("분류 이름을 바꾸지 못했어요. 다시 시도해 주세요");
+      }
+    });
+  };
   const addGroup = () => {
-    const g = cleanGroup(newGroup);
+    const g = cleanGroup(groupName);
     if (!g) return setError("다른 분류 이름을 입력해 주세요");
     setPlans((ps) => (ps.some((p) => p.group === g) ? ps : [...ps, { group: g, categories: [], total: 0, pct: [], locked: [] }]));
     setActive(g);
-    setNewGroup("");
-    setGroupOpen(false);
+    setGroupForm(null);
     setError("");
   };
 
@@ -95,33 +121,44 @@ export function BudgetPlanner({ categories: initialCats, from }: { categories: (
         <div className="flex flex-wrap gap-2">
           {plans.map((p) => (
             <label key={p.group} className="chip">
-              <input type="radio" name="budget-group" value={p.group} checked={p.group === plan.group} onChange={() => setActive(p.group)} />
+              <input type="radio" name="budget-group" value={p.group} checked={p.group === plan.group}
+                disabled={renaming}
+                onChange={() => {
+                  setActive(p.group);
+                  setGroupForm(null);
+                }}
+              />
               {p.group}
             </label>
           ))}
-          <button type="button" onClick={() => setGroupOpen((o) => !o)} aria-expanded={groupOpen} className="chip !bg-transparent !text-save">
+          <button type="button" onClick={() => openGroupForm("add")} disabled={renaming} aria-expanded={groupForm === "add"} className="chip !bg-transparent !text-save">
             + 분류
           </button>
+          <button type="button" onClick={() => openGroupForm("rename")} disabled={renaming} aria-expanded={groupForm === "rename"} className="chip !bg-transparent !text-save">
+            이름 바꾸기
+          </button>
         </div>
-        {groupOpen && (
+        {groupForm && (
           <form
+            key={groupForm}
             className="mt-2.5 flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              addGroup();
+              if (groupForm === "add") addGroup();
+              else if (!renaming) renameGroup();
             }}
           >
             <input
-              value={newGroup}
-              onChange={(e) => setNewGroup(e.target.value)}
+              value={groupName}
+              onChange={(e) => setGroupName(e.target.value)}
               placeholder="새 분류 (예: 신혼여행)"
               maxLength={MAX_GROUP_NAME}
               autoFocus
-              aria-label="새 분류 이름"
+              aria-label={groupForm === "add" ? "새 분류 이름" : `${plan.group} 분류의 새 이름`}
               className="input min-w-0 flex-1"
             />
-            <button type="submit" disabled={!newGroup.trim()} className="btn-ghost shrink-0 !bg-save-soft !py-[12px] !text-save disabled:opacity-50">
-              + 추가
+            <button type="submit" disabled={!groupName.trim() || renaming} className="btn-ghost shrink-0 !bg-save-soft !py-[12px] !text-save disabled:opacity-50">
+              {groupForm === "add" ? "+ 추가" : renaming ? "저장 중…" : "저장"}
             </button>
           </form>
         )}
@@ -279,7 +316,7 @@ export function BudgetPlanner({ categories: initialCats, from }: { categories: (
                 return p.categories.map((c, i) => ({ id: c.id, man: man[i], group: p.group }));
               });
               // 분류를 보다가 왔으면 지금 고친 분류로, 전체를 보다가 왔으면 전체로
-              await saveBudgetPlan(all, from && plan.group);
+              await saveBudgetPlan(all, fromGroup ? plan.group : null);
             } catch (e) {
               if (e instanceof Error && !e.message.includes("NEXT_REDIRECT")) setError(e.message);
               else throw e;

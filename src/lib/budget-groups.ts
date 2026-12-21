@@ -13,11 +13,14 @@ type Cat = { name: string; budgetGroup?: string | null };
 /** 그 카테고리의 분류. 아직 안 정한 카테고리(예전 데이터)는 '신혼집'만 신혼집, 나머지는 결혼식 */
 export const groupOf = (c: Cat): string => c.budgetGroup || (c.name === "신혼집" ? "신혼집" : "결혼식");
 
-/** 카테고리가 있는 분류들. 기본 분류 먼저, 직접 만든 건 카테고리 순서대로 */
-export function groupsOf(cats: Cat[]): string[] {
-  const used = new Set(cats.map(groupOf));
-  return [...DEFAULT_GROUPS.filter((g) => used.has(g)), ...[...used].filter((g) => !(DEFAULT_GROUPS as readonly string[]).includes(g))];
-}
+/** 카테고리가 있는 분류들. 카테고리 순서대로라서 이름을 바꿔도 자리가 그대로 */
+export const groupsOf = (cats: Cat[]): string[] => [...new Set(cats.map(groupOf))];
+
+/** 분류를 안 고르고 만든 카테고리가 들어갈 분류. '결혼식' 이름을 바꿨으면 '기타'가 있는 분류를 따라감 */
+export const defaultGroup = (cats: Cat[]): string => {
+  const fallback = cats.find((c) => c.name === "기타");
+  return !fallback || groupsOf(cats).includes(DEFAULT_GROUPS[0]) ? DEFAULT_GROUPS[0] : groupOf(fallback);
+};
 
 /** 저장할 분류 이름. 비었거나 못 쓰는 이름이면 null */
 export function cleanGroup(v: unknown): string | null {

@@ -38,6 +38,34 @@ test("분류마다 예산을 따로 정하고 예산 탭에서 분류별로 본�
   await expect(categoryRow(page, "예식")).toHaveCount(0);
 });
 
+test("예산을 정하기 전에도 분류 이름을 바꿀 수 있고, 새 카테고리는 바뀐 분류로 들어간다", async ({ page, context }) => {
+  const couple = await createCouple();
+  await loginAs(context, couple.owner);
+  await gotoPage(page, "/budget/edit", "예산 설정");
+  const rename = async (to: string) => {
+    await page.getByRole("button", { name: "이름 바꾸기" }).click();
+    await page.getByLabel(/분류의 새 이름$/).fill(to);
+    await page.getByLabel(/분류의 새 이름$/).press("Enter");
+  };
+  // 이미 있는 이름은 막음
+  await rename("신혼집");
+  await expect(page.getByText("'신혼집' 분류가 이미 있어요")).toBeVisible();
+  await page.getByRole("button", { name: "이름 바꾸기" }).click();
+  await rename("본식");
+  await expect(page.getByLabel("본식 총예산")).toBeVisible();
+
+  // 작성 화면에서 만든 카테고리도 '결혼식'이 다시 생기지 않고 본식으로
+  await gotoPage(page, "/expenses/new", "결제·지출 기록");
+  await page.getByRole("button", { name: "+ 카테고리" }).click();
+  await page.getByLabel("새 카테고리 이름").fill("혼수");
+  await page.getByLabel("새 카테고리 이름").press("Enter");
+  await expect(page.getByRole("radio", { name: "혼수" })).toBeChecked();
+  await gotoBudget(page);
+  await expect(page.getByRole("navigation", { name: "예산 분류" }).getByRole("link")).toHaveText(["전체", "본식", "신혼집"]);
+  const rows = await sql<{ g: string }>(`SELECT DISTINCT "budgetGroup" g FROM "Category" WHERE "coupleId" = $1 AND name <> '신혼집'`, [couple.id]);
+  expect(rows).toEqual([{ g: "본식" }]);
+});
+
 test("새 분류를 만들어 카테고리를 가져오면 금액이 따라오고, 새 카테고리는 보고 있는 분류에 들어간다", async ({ page, context }) => {
   const couple = await createCouple();
   await sql(`UPDATE "Category" SET budget = 9000000 WHERE "coupleId" = $1 AND name = '신혼여행'`, [couple.id]);

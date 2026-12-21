@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { addDays, fromTime, fromYmd } from "@/lib/dates";
 import { parseWon } from "@/lib/money";
 import { checkPlan } from "@/lib/allocate";
-import { budgetHref, cleanGroup, groupOf } from "@/lib/budget-groups";
+import { budgetHref, cleanGroup, defaultGroup, groupOf, groupsOf } from "@/lib/budget-groups";
 import { THEME_COOKIE } from "@/lib/theme";
 import { blobsOfEvents, deleteBlobs, storeFileToBlob, storeImage, storePhoto } from "@/lib/photos";
 import { cleanName, fileMime, MAX_FILE } from "@/lib/attach";
@@ -687,6 +687,12 @@ function categoryFields(form: FormData) {
   return { name: text(form, "name", 20), color: COLOR_PALETTE.includes(color) ? color : COLOR_PALETTE[0] };
 }
 
+/** 분류를 안 고르고 만든 카테고리의 분류. '신혼집' 분류가 있으면 신혼집 카테고리는 거기로 */
+function newCategoryGroup(cats: Awaited<ReturnType<typeof getCategories>>, name: string) {
+  const byName = groupOf({ name });
+  return groupsOf(cats).includes(byName) ? byName : defaultGroup(cats);
+}
+
 export async function addCategory(form: FormData) {
   const db = await scoped();
   const { name, color } = categoryFields(form);
@@ -697,7 +703,7 @@ export async function addCategory(form: FormData) {
   const fallback = cats.find((c) => c.name === FALLBACK_CATEGORY);
   const last = Math.max(0, ...cats.filter((c) => c.name !== FALLBACK_CATEGORY).map((c) => c.order));
   await db.$transaction([
-    db.category.create({ data: { name, color, order: last + 1 } }),
+    db.category.create({ data: { name, color, order: last + 1, budgetGroup: newCategoryGroup(cats, name) } }),
     ...(fallback && fallback.order <= last + 1 ? [db.category.update({ where: { id: fallback.id }, data: { order: last + 2 } })] : []),
   ]);
   refresh();
@@ -721,7 +727,7 @@ export async function addBudgetCategory(rawName: string, rawGroup?: string): Pro
   const fallback = cats.find((c) => c.name === FALLBACK_CATEGORY);
   const last = Math.max(0, ...cats.filter((c) => c.name !== FALLBACK_CATEGORY).map((c) => c.order));
   const [created] = await db.$transaction([
-    db.category.create({ data: { name, color, order: last + 1, budgetGroup: cleanGroup(rawGroup) } }),
+    db.category.create({ data: { name, color, order: last + 1, budgetGroup: cleanGroup(rawGroup) ?? newCategoryGroup(cats, name) } }),
     ...(fallback && fallback.order <= last + 1 ? [db.category.update({ where: { id: fallback.id }, data: { order: last + 2 } })] : []),
   ]);
   refresh();
@@ -764,6 +770,21 @@ export async function deleteCategory(id: string) {
 }
 
 // ── 예산 ──
+
+/**
+ * 예산 분류 이름 바꾸기. 그 분류의 카테고리에 적힌 이름을 모두 바꿈 (금액은 그대로).
+ * 예산 설정 화면을 떠나지 않고 바로 저장
+ */
+export async function renameBudgetGroup(from: string, rawTo: string): Promise<void> {
+  const db = await scoped();
+  const to = cleanGroup(rawTo);
+  if (!to) throw new Error("다른 분류 이름을 입력해 주세요");
+  const cats = await getCategories();
+  if (to === from) return;
+  if (groupsOf(cats).includes(to)) throw new Error(`'${to}' 분류가 이미 있어요`);
+  await db.category.updateMany({ where: { id: { in: cats.filter((c) => groupOf(c) === from).map((c) => c.id) } }, data: { budgetGroup: to } });
+  refresh();
+}
 
 /**
  * 예산 나누기 저장. 카테고리별 금액(만 원 정수)과 분류를 받아 금액은 원으로 저장. 끝나면 back 분류의 예산 탭으로.
