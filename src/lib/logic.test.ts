@@ -241,12 +241,15 @@ test("뒤로 가기 주소: 우리 사이트 안 경로만 (탭·역슬래시로
     assert.equal(safeBack(bad, "/x"), "/x", String(bad));
 });
 
-test("예산 분류: 안 정한 카테고리는 신혼집만 신혼집, 나머지는 결혼식. 기본 분류가 먼저", async () => {
+test("예산 분류: 안 정한 카테고리는 신혼집만 신혼집, 나머지는 결혼식. 순서는 카테고리 순서", async () => {
   const { cleanGroup, groupOf, groupsOf } = await import("./budget-groups");
   assert.equal(groupOf({ name: "신혼집", budgetGroup: null }), "신혼집");
   assert.equal(groupOf({ name: "예식" }), "결혼식");
   assert.equal(groupOf({ name: "신혼집", budgetGroup: "결혼식" }), "결혼식");
-  assert.deepEqual(groupsOf([{ name: "항공권", budgetGroup: "여행" }, { name: "신혼집" }, { name: "예식" }]), ["결혼식", "신혼집", "여행"]);
+  assert.deepEqual(groupsOf([{ name: "항공권", budgetGroup: "여행" }, { name: "신혼집" }, { name: "예식" }]), ["여행", "신혼집", "결혼식"]);
+  const { defaultGroup } = await import("./budget-groups");
+  assert.equal(defaultGroup([{ name: "예식" }, { name: "기타" }]), "결혼식");
+  assert.equal(defaultGroup([{ name: "예식", budgetGroup: "본식" }, { name: "기타", budgetGroup: "본식" }]), "본식");
   assert.equal(cleanGroup(" 여행 "), "여행");
   assert.equal(cleanGroup("전체"), null);
   assert.equal(cleanGroup(" "), null);
