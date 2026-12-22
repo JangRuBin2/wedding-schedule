@@ -1,4 +1,5 @@
 import { scoped } from "@/lib/tenant";
+import { getPayers } from "@/lib/payers";
 import { getCategories } from "@/lib/categories";
 import { fromYmd, ymd } from "@/lib/dates";
 import { safeBack } from "@/lib/back";
@@ -18,9 +19,10 @@ type SP = Promise<{ eventId?: string | string[]; back?: string | string[]; cat?:
 export default async function NewExpensePage({ searchParams }: { searchParams: SP }) {
   const db = await scoped();
   const sp = await searchParams;
-  const [cats, events] = await Promise.all([
+  const [cats, events, payers] = await Promise.all([
     getCategories(),
     db.event.findMany({ orderBy: [{ order: "asc" }], select: { id: true, title: true, category: true, date: true, done: true } }),
+    getPayers(db),
   ]);
   const ev = events.find((e) => e.id === sp.eventId);
   const back = safeBack(sp.back, ev ? `/events/${ev.id}` : "/budget");
@@ -34,6 +36,7 @@ export default async function NewExpensePage({ searchParams }: { searchParams: S
       />
       <ExpenseForm
         initial={{ date: typeof sp.date === "string" && fromYmd(sp.date) ? sp.date : ymd(new Date()), paid: sp.planned !== "1" }}
+        payers={payers}
         categoryField={<CategoryPicker categories={cats} value={ev?.category ?? (cats.some((c) => c.name === sp.cat) ? (sp.cat as string) : undefined)} />}
         eventField={<EventLinkSelect events={events} value={ev?.id} />}
       />

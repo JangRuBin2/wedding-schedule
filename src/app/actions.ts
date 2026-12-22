@@ -18,6 +18,7 @@ import { currentSession, getMe, ME_COOKIE } from "@/lib/me";
 import { safeBack } from "@/lib/back";
 import { currentUser, getCouple, LEGACY_COUPLE, scoped, scopedClient, type ScopedDb } from "@/lib/tenant";
 import { kakaoEnabled, SESSION_COOKIE } from "@/lib/session";
+import { cleanPayer } from "@/lib/payer";
 import { supportAnswer } from "@/lib/support";
 import { parseNoteDoc } from "@/lib/note-doc";
 import type { Prisma } from "@/generated/prisma/client";
@@ -135,7 +136,12 @@ export async function saveWedding(form: FormData) {
 export async function saveNames(form: FormData) {
   const couple = await myCouple();
   const names = namesFrom(form);
-  await prisma.couple.update({ where: { id: couple.id }, data: { names } });
+  // 이름을 고치면 그 이름으로 적힌 결제자도 같이 바꿈 (둘의 순서만 바꾼 경우는 그대로)
+  const renamed = couple.names.flatMap((old, i) => (names[i] && !names.includes(old) && !couple.names.includes(names[i]) ? [{ old, name: names[i] }] : []));
+  await prisma.$transaction([
+    prisma.couple.update({ where: { id: couple.id }, data: { names } }),
+    ...renamed.map((r) => prisma.expense.updateMany({ where: { coupleId: couple.id, payer: r.old }, data: { payer: r.name } })),
+  ]);
   refresh();
   goBack(form, "/settings");
 }
@@ -481,7 +487,7 @@ export async function saveExpenseGroup(form: FormData): Promise<Result<{ groupId
     raw = null;
   }
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 8) return { ok: false, error: "결제 금액이나 날짜를 하나 이상 적어 주세요" };
-  const parts: { id: string; label: string; title: string; amount: number | null; date: Date; paid: boolean; memo: string | null }[] = [];
+  const parts: { id: string; label: string; title: string; amount: number | null; date: Date; paid: boolean; memo: string | null; payer: string | null }[] = [];
   for (const p of raw as Record<string, unknown>[]) {
     const label = (PART_LABELS as readonly string[]).includes(String(p?.label)) ? String(p.label) : "전액";
     const name = label === "전액" ? "결제" : label;
@@ -493,7 +499,7 @@ export async function saveExpenseGroup(form: FormData): Promise<Result<{ groupId
     if (paid && !amount) return { ok: false, error: `낸 ${name}은 금액을 입력해 주세요` };
     if (!date) return { ok: false, error: `${name} ${paid ? "결제일" : "낼 날"}을 골라 주세요` };
     const memo = String(p?.memo ?? "").trim().slice(0, 1000) || null;
-    parts.push({ id: typeof p?.id === "string" ? p.id.slice(0, 40) : "", label, title: joinTitle(base, label), amount, date, paid, memo });
+    parts.push({ id: typeof p?.id === "string" ? p.id.slice(0, 40) : "", label, title: joinTitle(base, label), amount, date, paid, memo, payer: cleanPayer(p?.payer) });
   }
   const eventId = text(form, "eventId", 40) || null;
   if (eventId && !(await db.event.findUnique({ where: { id: eventId }, select: { id: true } })))

@@ -5,8 +5,9 @@ import { addReceipt, appendReceiptChunk, finishReceiptFile, saveExpenseGroup, st
 import { ACCEPT, CHUNK, fileMime, MAX_FILE, sizeLabel } from "@/lib/attach";
 import { PART_LABELS, type ExpensePart as Part, type ReceiptInfo } from "@/lib/meta";
 import { won } from "@/lib/money";
-import { shrink } from "@/lib/shrink";
+import { shrink, thumbnail } from "@/lib/shrink";
 import { FileTile } from "./FileTile";
+import { PayerField } from "./PayerField";
 import { SuggestInput } from "./SuggestInput";
 
 const MAX_RECEIPTS = 10;
@@ -17,7 +18,7 @@ const toNum = (s: string) => Number(s.replace(/,/g, "")) || 0;
 const isActive = (p: Part) => toNum(p.amount) > 0 || (!p.paid && !!p.date);
 const groupDigits = (s: string) => s.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 10).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const isImage = (f: File) => f.type.startsWith("image/") && !fileMime(f.name);
-const blank = (key: number, label: string, paid: boolean, date = ""): Part => ({ key, label, paid, amount: "", date, memo: "", receipts: [] });
+const blank = (key: number, label: string, paid: boolean, date = ""): Part => ({ key, label, paid, amount: "", date, memo: "", payer: "", receipts: [] });
 
 /** 파일 하나를 2MB 씩 나눠 올림 (Vercel 요청 한도 4.5MB 때문에 한 번에 못 보냄) */
 async function uploadFile(expenseId: string, file: File, onProgress: (pct: number) => void) {
@@ -39,12 +40,12 @@ async function uploadFile(expenseId: string, file: File, onProgress: (pct: numbe
 }
 
 async function uploadImage(expenseId: string, file: File) {
-  const full = await shrink(file, 2000, 0.85);
-  const thumb = await shrink(file, 400, 0.75);
+  const full = await shrink(file, 2000, 0.85, 1_900_000);
+  const thumb = await thumbnail(file);
   const one = new FormData();
   one.set("expenseId", expenseId);
   one.set("photo", full.blob, "receipt.jpg");
-  one.set("thumb", thumb.blob, "thumb.jpg");
+  one.set("thumb", thumb, "thumb.jpg");
   one.set("w", String(full.w));
   one.set("h", String(full.h));
   const r = await addReceipt(one);
@@ -60,7 +61,7 @@ type Initial = { groupId?: string; title?: string; date: string; paid?: boolean;
  * 업로드가 중간에 실패하면 결제는 이미 저장된 상태라 받은 id 로 다시 시도(중복으로 안 생김).
  * 저장된 결제는 ✕ 로 지울 수 있음 (저장할 때 지워짐, 그 전엔 되돌리기). 카테고리·이벤트 칸은 서버에서 그린 걸 받아서 끼움
  */
-export function ExpenseForm({ initial, categoryField, eventField }: { initial: Initial; categoryField: ReactNode; eventField: ReactNode }) {
+export function ExpenseForm({ initial, payers, categoryField, eventField }: { initial: Initial; payers: string[]; categoryField: ReactNode; eventField: ReactNode }) {
   const router = useRouter();
   const isNew = !initial.groupId;
   const [groupId, setGroupId] = useState(initial.groupId ?? "");
@@ -97,7 +98,7 @@ export function ExpenseForm({ initial, categoryField, eventField }: { initial: I
       setStatus("저장 중…");
       const fd = new FormData(form);
       fd.set("groupId", groupId);
-      fd.set("parts", JSON.stringify(toSend.map(({ id, label, paid, amount, date, memo }) => ({ id, label, paid, amount, date, memo }))));
+      fd.set("parts", JSON.stringify(toSend.map(({ id, label, paid, amount, date, memo, payer }) => ({ id, label, paid, amount, date, memo, payer }))));
       fd.delete("deleted");
       for (const d of deleted) if (d.id) fd.append("deleted", d.id);
       fd.delete("removeReceipt");
@@ -158,6 +159,7 @@ export function ExpenseForm({ initial, categoryField, eventField }: { initial: I
           <PartRow
             key={pt.key}
             part={pt}
+            payers={payers}
             index={i}
             files={files[pt.key] ?? []}
             removed={removed}
@@ -218,6 +220,7 @@ export function ExpenseForm({ initial, categoryField, eventField }: { initial: I
 /** 결제 한 건: 이름(계약금·잔금 등)·상태·금액·날짜, 그리고 펼치면 메모·첨부. 값은 위(ExpenseForm)에서 들고 있음 */
 function PartRow({
   part,
+  payers,
   index,
   files,
   removed,
@@ -229,6 +232,7 @@ function PartRow({
   onRemove,
 }: {
   part: Part;
+  payers: string[];
   index: number;
   files: File[];
   removed: string[];
@@ -302,6 +306,7 @@ function PartRow({
         <span className="w-14 shrink-0 text-[13px] text-sub">{part.paid ? "결제일" : "낼 날"}</span>
         <input id={id("date")} type="date" value={part.date} onChange={(e) => onChange({ date: e.target.value })} required={on || !!part.id} className="input" />
       </label>
+      <PayerField label={part.label} value={part.payer} options={payers} onChange={(payer) => onChange({ payer })} />
 
       {open ? (
         <div className="space-y-2.5 border-t border-line pt-2.5">

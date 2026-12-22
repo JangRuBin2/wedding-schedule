@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useTransition } from "react";
 import { addPhotos } from "@/app/actions";
-import { shrink } from "@/lib/shrink";
+import { shrink, thumbnail } from "@/lib/shrink";
 
 const MAX_FILES = 6;
 
@@ -24,11 +24,13 @@ export function PhotoUploader({ eventId }: { eventId: string }) {
       try {
         const fd = new FormData();
         fd.set("eventId", eventId);
+        // 한 번에 다 보내니까 합쳐서 요청 한도 4MB 안에 들게
+        const maxBytes = Math.min(1_400_000, Math.floor(3_600_000 / files.length) - 100_000);
         for (const f of files) {
-          const full = await shrink(f, 1600, 0.82);
-          const thumb = await shrink(f, 400, 0.75);
+          const full = await shrink(f, 1600, 0.82, maxBytes);
+          const thumb = await thumbnail(f);
           fd.append("photo", full.blob, "photo.jpg");
-          fd.append("thumb", thumb.blob, "thumb.jpg");
+          fd.append("thumb", thumb, "thumb.jpg");
           fd.append("w", String(full.w));
           fd.append("h", String(full.h));
         }

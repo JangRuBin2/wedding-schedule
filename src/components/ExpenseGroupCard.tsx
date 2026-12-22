@@ -4,7 +4,7 @@ import { PART_LABELS } from "@/lib/meta";
 import { won } from "@/lib/money";
 import { CategoryDot } from "./CategoryDot";
 
-export type GroupPay = { id: string; label: string; amount: number | null; date: Date; paid: boolean; _count: { receipts: number } };
+export type GroupPay = { id: string; label: string; amount: number | null; date: Date; paid: boolean; payer: string | null; _count: { receipts: number } };
 export type GroupView = { key: string; title: string; category: string; event: { title: string } | null; expenses: GroupPay[] };
 
 const order = (l: string) => (PART_LABELS as readonly string[]).indexOf(l);
@@ -41,6 +41,7 @@ export function ExpenseGroupCard({ g, color, now = new Date() }: { g: GroupView;
                 <span className={`num min-w-0 flex-1 truncate text-[12px] ${!p.paid && days < 0 ? "font-semibold text-spend" : "text-sub"}`}>
                   {shortDate(p.date)}
                   {!p.paid && ` · ${dueLabel(days)}`}
+                  {p.payer && ` · ${p.payer}`}
                   {p._count.receipts > 0 && ` · 첨부 ${p._count.receipts}`}
                 </span>
                 <span className={`num shrink-0 ${p.amount == null ? "text-faint" : p.paid ? "text-sub" : "font-semibold"}`}>
