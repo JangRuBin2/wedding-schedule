@@ -97,7 +97,7 @@ export const joinTitle = (base: string, label: string) => (label === "전액" ? 
 /** 저장된 첨부 하나 (작성 화면에서 보여 주고 지우기) */
 export type ReceiptInfo = { id: string; width: number; height: number; mime: string; name: string | null; size: number | null };
 /** 작성·수정 화면의 결제 칸 하나. id 가 있으면 이미 저장된 건. 메모·첨부는 결제마다 */
-export type ExpensePart = { key: number; id?: string; label: string; paid: boolean; amount: string; date: string; memo: string; receipts: ReceiptInfo[] };
+export type ExpensePart = { key: number; id?: string; label: string; paid: boolean; amount: string; date: string; memo: string; payer: string; receipts: ReceiptInfo[] };
 
 export const EXPENSE_SUGGESTIONS = ["계약금", "잔금", "추가금", "헬퍼비", "부케", "식대", "청첩장 인쇄", "답례품", "교통비"];
 

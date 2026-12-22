@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { scoped } from "@/lib/tenant";
+import { getPayers } from "@/lib/payers";
 import { getCategories } from "@/lib/categories";
 import { ymd } from "@/lib/dates";
 import { PART_LABELS, splitTitle, type ExpensePart } from "@/lib/meta";
@@ -27,7 +28,7 @@ export default async function EditExpensePage({
   const { id } = await params;
   // '결제 완료'를 눌렀는데 금액이 없어서 온 경우: 그 결제를 결제 완료로 골라 둔 채로 열어서 금액만 넣으면 되게
   const pay = (await searchParams).pay === "1";
-  const [x, cats, events] = await Promise.all([
+  const [x, cats, events, payers] = await Promise.all([
     db.expense.findUnique({
       where: { id },
       include: {
@@ -37,6 +38,7 @@ export default async function EditExpensePage({
     }),
     getCategories(),
     db.event.findMany({ orderBy: [{ order: "asc" }], select: { id: true, title: true, category: true, date: true, done: true } }),
+    getPayers(db),
   ]);
   if (!x) notFound();
   // 옛 기록(아직 항목에 안 묶임)은 결제 하나짜리 항목처럼
@@ -51,11 +53,12 @@ export default async function EditExpensePage({
       amount: e.amount ? e.amount.toLocaleString("en-US") : "",
       date: ymd(e.date),
       memo: e.memo ?? "",
+      payer: e.payer ?? "",
       receipts: e.receipts,
     }));
   // 계약금은 있는데 잔금이 없으면 빈 잔금 칸 (적으면 새로 생김)
   if (parts.some((p) => p.label === "계약금") && !parts.some((p) => p.label === "잔금"))
-    parts.push({ key: 99, label: "잔금", paid: false, amount: "", date: "", memo: "", receipts: [] });
+    parts.push({ key: 99, label: "잔금", paid: false, amount: "", date: "", memo: "", payer: "", receipts: [] });
   const receiptCount = group.expenses.reduce((n: number, e: { receipts: unknown[] }) => n + e.receipts.length, 0);
 
   return (
@@ -63,6 +66,7 @@ export default async function EditExpensePage({
       <WriteHeader back={`/expenses/${x.id}`} backLabel="취소" title="결제·지출 수정" />
       <ExpenseForm
         initial={{ groupId: group.id || undefined, title: group.title, date: ymd(x.date), parts, focus: x.id }}
+        payers={payers}
         categoryField={<CategoryPicker categories={cats} value={group.category} />}
         eventField={<EventLinkSelect events={events} value={group.eventId ?? ""} />}
       />

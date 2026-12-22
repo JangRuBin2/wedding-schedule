@@ -1,13 +1,15 @@
 import Link from "next/link";
-import { scoped } from "@/lib/tenant";
+import { getCouple, scoped } from "@/lib/tenant";
 import { getCategories } from "@/lib/categories";
 import { budgetSummary, stackPct } from "@/lib/budget";
 import { ALL_GROUPS, budgetHref, groupOf, groupsOf } from "@/lib/budget-groups";
+import { payerOptions, payerSummary } from "@/lib/payer";
 import { colorOf, soft } from "@/lib/meta";
 import { won } from "@/lib/money";
 import { AddBudgetGroup } from "@/components/AddBudgetGroup";
 import { CategoryDot } from "@/components/CategoryDot";
 import { ExpenseRow } from "@/components/ExpenseRow";
+import { PayerList } from "@/components/PayerList";
 import { UsageBar } from "@/components/UsageBar";
 import { Tip } from "@/components/Tip";
 
@@ -19,9 +21,10 @@ const listOf = (cat: string) => `/expenses?cat=${encodeURIComponent(cat)}`;
 export default async function BudgetPage({ searchParams }: { searchParams: Promise<{ group?: string | string[] }> }) {
   const db = await scoped();
   const now = new Date();
-  const [sp, allCats, everything] = await Promise.all([
+  const [sp, allCats, couple, everything] = await Promise.all([
     searchParams,
     getCategories(),
+    getCouple(),
     db.expense.findMany({
       orderBy: [{ date: "asc" }, { createdAt: "asc" }],
       include: { event: { select: { title: true } }, _count: { select: { receipts: { where: { ready: true } } } } },
@@ -36,6 +39,7 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
     cats,
     all.map((x) => ({ amount: x.amount, done: x.paid, category: x.category })),
   );
+  const payers = payerSummary(all, payerOptions(couple?.names ?? [], all.map((x) => x.payer)));
   const upcoming = all.filter((x) => !x.paid).slice(0, 8);
   const recent = all
     .filter((x) => x.paid)
@@ -128,6 +132,8 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           <p className="card text-[14px] text-sub">아직 지출이 없어요</p>
         )}
       </section>
+
+      {payers.length > 0 && <PayerList rows={payers} />}
 
       <section>
         <h2 className="section-title">

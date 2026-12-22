@@ -9,6 +9,7 @@ type Row = {
   amount: number | null;
   date: Date;
   paid: boolean;
+  payer: string | null;
   category: string;
   event: { title: string } | null;
   _count: { receipts: number };
@@ -37,6 +38,7 @@ export function ExpenseRow({ x, color, now = new Date(), showEvent = true }: { x
               </span>
             )}
             {` · ${where}`}
+            {x.payer && ` · ${x.payer}`}
             {x._count.receipts > 0 && ` · 첨부 ${x._count.receipts}`}
           </span>
         </span>

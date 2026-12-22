@@ -25,6 +25,7 @@ type Pay = {
   paid: boolean;
   paidAt: Date | null;
   paidBy: string | null;
+  payer: string | null;
   memo: string | null;
   receipts: { id: string; name: string | null; size: number | null; mime: string }[];
 };
@@ -135,6 +136,7 @@ function PayCard({ p, focus, now }: { p: Pay; focus: boolean; now: Date }) {
       </header>
       <p className="num text-[13px] text-sub">
         {p.paid ? "결제일" : "낼 날"} <span className={!p.paid && days < 0 ? "font-semibold text-spend" : "text-ink"}>{fullDate(p.date)}</span>
+        {p.payer && <> · 결제자 <b className="font-semibold text-ink">{p.payer}</b></>}
         {p.paid && p.paidAt && (
           <>
             {" · "}

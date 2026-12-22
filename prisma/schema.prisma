@@ -218,6 +218,8 @@ model Expense {
   /// '결제 완료'를 누른 때·사람
   paidAt    DateTime?
   paidBy    String?
+  /// 결제자: 누구 돈으로 냈는지 (우리 둘 이름·공동·직접 적은 이름). 비어 있으면 미지정
+  payer     String?
   /// Category.name (이름을 바꾸면 같이 바꿈)
   category  String    @default("기타")
   event     Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
