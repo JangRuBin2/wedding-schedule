@@ -6,9 +6,10 @@ import { dateTimeLabel, daysUntil, dueLabel, fullDate } from "@/lib/dates";
 import { deleteExpense, setPaid } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { FileTile } from "@/components/FileTile";
-import { colorOf, PART_LABELS, splitTitle } from "@/lib/meta";
+import { PART_LABELS, splitTitle } from "@/lib/meta";
+import { groupOf } from "@/lib/budget-groups";
 import { won } from "@/lib/money";
-import { CategoryDot } from "@/components/CategoryDot";
+import { MoveMoney } from "@/components/MoveMoney";
 
 export const dynamic = "force-dynamic";
 
@@ -83,15 +84,14 @@ export default async function ExpensePage({ params }: { params: Promise<{ id: st
       </div>
 
       <section className="hero space-y-1 p-5">
-        <p className="flex items-center gap-1.5 text-[13px] text-sub">
-          <CategoryDot color={colorOf(cats, g.category)} />
-          {g.category}
+        <div className="flex items-center gap-2 pb-1 text-[13px] text-sub">
+          <MoveMoney id={x.id} value={g.category} categories={cats.map((c) => ({ name: c.name, color: c.color, group: groupOf(c) }))} />
           {g.event && (
             <Link href={`/events/${g.event.id}`} className="ml-auto truncate font-semibold text-save">
               {g.event.title} ›
             </Link>
           )}
-        </p>
+        </div>
         <h1 className="text-[20px] leading-snug font-bold break-words">{g.title}</h1>
         <p className="num text-[28px] leading-tight font-bold">{(paidSum + plannedSum).toLocaleString("ko-KR")}원</p>
         <p className="num text-[13px] text-sub">

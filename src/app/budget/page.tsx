@@ -53,9 +53,6 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           <Link href={editHref} className="text-[13px] font-semibold text-sub">
             예산 설정
           </Link>
-          <Link href={budgetHref(group, "/budget/move")} className="text-[13px] font-semibold text-sub">
-            금액 옮기기
-          </Link>
           <Link href="/expenses/new" className="btn !px-3 !py-1.5 text-[13px]">
             + 결제·지출
           </Link>
