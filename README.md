@@ -64,7 +64,7 @@ npm test
 
 - **여러 커플 (서비스)**: `KAKAO_REST_API_KEY` + `AUTH_SECRET` 이 있으면. 카카오로 가입 → 새로 시작하거나 초대 링크(`/join/코드`)로 합류, 커플당 4명까지. 마이에서 멤버·초대 링크·커플 나가기·계정 삭제
 - **한 커플 (예전 방식)**: 카카오 키가 없으면. `APP_PASSWORD` 로 잠그고 데이터는 커플 하나(`legacy`)
-- 로그인 없이 열리는 곳: `/privacy`(개인정보처리방침), `/terms`(이용약관). 운영자 이름·연락처는 `src/lib/operator.ts`
+- 로그인 없이 열리는 곳: `/`(로그인 전에는 서비스 소개 `src/app/welcome`), `/robots.txt`, `/sitemap.xml`, `/privacy`(개인정보처리방침), `/terms`(이용약관). 운영자 이름·연락처는 `src/lib/operator.ts`
 
 ## 폴더
 

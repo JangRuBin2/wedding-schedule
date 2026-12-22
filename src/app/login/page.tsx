@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { kakaoEnabled, MISSING_SECRET } from "@/lib/session";
 import { safeBack } from "@/lib/back";
 import Link from "next/link";
+import { KakaoLoginButton } from "@/components/KakaoLoginButton";
 import { Logo } from "@/components/Logo";
 import { Tip } from "@/components/Tip";
 
@@ -33,16 +34,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </div>
       </div>
       <div className="w-full max-w-xs space-y-3">
-        {/* 카카오 로그인 버튼 가이드: #FEE500 배경, 검정 85% 글씨, 말풍선 심볼 */}
-        <a
-          href={`/api/auth/kakao/login${back ? `?next=${encodeURIComponent(back)}` : ""}`}
-          className="flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#FEE500] py-3.5 text-[15px] font-semibold text-black/85"
-        >
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden>
-            <path fill="#000" d="M12 3C6.48 3 2 6.58 2 11c0 2.83 1.84 5.31 4.6 6.72l-.94 3.44c-.08.3.26.55.53.38l4.12-2.72c.55.07 1.11.11 1.69.11 5.52 0 10-3.58 10-8S17.52 3 12 3z" />
-          </svg>
-          카카오 로그인
-        </a>
+        <KakaoLoginButton next={back} />
         {error && <p className="text-[13px] font-semibold text-spend">{error}</p>}
         <p className="flex items-center justify-center gap-1 text-[12px] text-sub">
           {invited ? "로그인하면 초대받은 커플에 들어가요" : "로그인한 뒤 새로 시작하거나 초대 링크로 들어가요"}

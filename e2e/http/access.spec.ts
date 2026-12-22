@@ -6,15 +6,34 @@ import { expect, test } from "@playwright/test";
  */
 
 test.describe("로그인 안 한 요청", () => {
-  for (const path of ["/", "/events", "/budget", "/notes", "/settings", "/expenses/new"]) {
+  for (const path of ["/events", "/budget", "/notes", "/settings", "/expenses/new"]) {
     test(`${path} 는 로그인으로 보내고, 돌아올 곳을 next 로 남긴다`, async ({ request }) => {
       const res = await request.get(path, { maxRedirects: 0 });
       expect(res.status()).toBe(307);
       const to = new URL(res.headers()["location"], "http://x");
       expect(to.pathname).toBe("/login");
-      if (path !== "/") expect(to.searchParams.get("next")).toBe(path);
+      expect(to.searchParams.get("next")).toBe(path);
     });
   }
+
+  test("/ 는 주소 그대로 서비스 소개를 보여 주고, 탭은 없다", async ({ request }) => {
+    const res = await request.get("/", { maxRedirects: 0 });
+    expect(res.status()).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("결혼 준비, 둘이 같이");
+    expect(html).toContain("/api/auth/kakao/login");
+    expect(html).toMatch(/<link rel="canonical" href="https:\/\/[^"]+"/);
+    expect(html).toContain("application/ld+json");
+    expect(html).not.toContain('href="/budget"');
+  });
+
+  test("플레이스토어 앱은 소개 없이 바로 로그인으로 간다", async ({ request }) => {
+    for (const [path, headers] of [["/?app=twa", {}], ["/", { cookie: "bomnal_app=twa" }]] as const) {
+      const res = await request.get(path, { maxRedirects: 0, headers });
+      expect(res.status()).toBe(307);
+      expect(new URL(res.headers()["location"], "http://x").pathname).toBe("/login");
+    }
+  });
 
   test("파일 내려받기 API 도 로그인 없이는 안 열린다", async ({ request }) => {
     const res = await request.get("/api/receipts/anything", { maxRedirects: 0 });
@@ -45,6 +64,27 @@ test.describe("로그인 없이 열리는 주소", () => {
     const manifest = await (await request.get("/manifest.webmanifest")).json();
     expect(manifest.name).toBe("봄날");
     expect(manifest.display).toBe("standalone");
+  });
+});
+
+test.describe("검색엔진·공유 미리보기", () => {
+  test("robots.txt·sitemap.xml 이 로그인 없이 열린다", async ({ request }) => {
+    const robots = await request.get("/robots.txt", { maxRedirects: 0 });
+    expect(robots.status()).toBe(200);
+    expect(await robots.text()).toMatch(/Sitemap: https:\/\/.+\/sitemap\.xml/);
+    const sitemap = await request.get("/sitemap.xml", { maxRedirects: 0 });
+    expect(sitemap.status()).toBe(200);
+    expect(await sitemap.text()).toContain("/privacy</loc>");
+  });
+
+  test("초대 링크를 공유하면 미리보기 이미지가 있고, 그 이미지는 로그인 없이 열린다", async ({ request }) => {
+    const html = await (await request.get("/join/ABCD2345")).text();
+    const image = html.match(/<meta property="og:image" content="([^"]+)"/)?.[1];
+    expect(image).toBeTruthy();
+    const { pathname, search } = new URL(image!);
+    const res = await request.get(pathname + search, { maxRedirects: 0 });
+    expect(res.status()).toBe(200);
+    expect(res.headers()["content-type"]).toContain("image/png");
   });
 });
 

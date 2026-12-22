@@ -787,6 +787,71 @@ export async function renameBudgetGroup(from: string, rawTo: string): Promise<vo
 }
 
 /**
+ * 예산 탭의 '+' 로 분류 추가. 분류는 카테고리가 하나는 있어야 남아서(budget-groups.ts) 같은 이름의 카테고리를 같이 만듦 (신혼집 분류의 신혼집처럼).
+ * 그 이름의 카테고리가 이미 있으면 새로 만들지 않고 새 분류로 옮김 (예산·기록이 같이 따라감)
+ */
+export async function addBudgetGroup(rawName: string): Promise<Result<{ group: string }>> {
+  const db = await scoped();
+  const group = cleanGroup(rawName);
+  if (!group || group === FALLBACK_CATEGORY) return { ok: false, error: "다른 분류 이름을 입력해 주세요" };
+  const cats = await getCategories();
+  if (groupsOf(cats).includes(group)) return { ok: false, error: `'${group}' 분류가 이미 있어요` };
+  const same = cats.find((c) => c.name === group);
+  if (!same) {
+    await addBudgetCategory(group, group);
+    return { ok: true, group };
+  }
+  const old = groupOf(same);
+  // 하나뿐인 카테고리를 옮기면 원래 분류가 사라짐
+  if (cats.filter((c) => groupOf(c) === old).length === 1)
+    return { ok: false, error: `'${old}' 분류에 하나뿐인 카테고리와 이름이 같아요. 예산 설정에서 '${old}' 분류의 이름을 바꿔 주세요` };
+  await db.category.update({ where: { id: same.id }, data: { budgetGroup: group } });
+  refresh();
+  return { ok: true, group };
+}
+
+/**
+ * 금액 옮기기: from 카테고리의 예산 man(만 원)과 고른 결제·지출(items: 'g:항목 id' | 'x:안 묶인 결제 id')을 to 카테고리로.
+ * 총예산과 기록 금액은 그대로고 속한 카테고리만 바뀜. 모두 한 트랜잭션
+ */
+export async function moveBudgetMoney(input: { from: string; to: string; man: number; items: string[] }): Promise<Result> {
+  const db = await scoped();
+  const cats = await getCategories();
+  const from = cats.find((c) => c.id === input?.from);
+  const to = cats.find((c) => c.id === input?.to);
+  if (!from || !to || from.id === to.id) return { ok: false, error: "옮길 카테고리를 골라 주세요" };
+  const man = Number(input.man);
+  if (!Number.isInteger(man) || man < 0) return { ok: false, error: "금액은 만 원 단위로 입력해 주세요" };
+  const amount = man * 10_000;
+  if (amount > from.budget) return { ok: false, error: "지금 예산보다 많이 옮길 수 없어요" };
+  const keys = (Array.isArray(input.items) ? input.items : []).map(String);
+  const idsOf = (prefix: string) => keys.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+  const groupIds = idsOf("g:");
+  const looseIds = idsOf("x:");
+  if (!amount && !groupIds.length && !looseIds.length) return { ok: false, error: "옮길 금액이나 결제·지출을 골라 주세요" };
+
+  const me = await getMe();
+  const moved = await db.$transaction(async (tx) => {
+    if (amount) {
+      // 그 사이 상대가 예산을 줄였으면 0 아래로 내려가지 않게 여기서 다시 확인
+      const { count } = await tx.category.updateMany({ where: { id: from.id, budget: { gte: amount } }, data: { budget: { decrement: amount } } });
+      if (!count) return false;
+      await tx.category.update({ where: { id: to.id }, data: { budget: { increment: amount } } });
+    }
+    const data = { category: to.name, updatedBy: me };
+    if (groupIds.length) {
+      await tx.expenseGroup.updateMany({ where: { id: { in: groupIds }, category: from.name }, data });
+      await tx.expense.updateMany({ where: { groupId: { in: groupIds }, category: from.name }, data });
+    }
+    if (looseIds.length) await tx.expense.updateMany({ where: { id: { in: looseIds }, groupId: null, category: from.name }, data });
+    return true;
+  });
+  if (!moved) return { ok: false, error: "예산이 그 사이 바뀌었어요. 새로 고쳐 주세요" };
+  refresh();
+  return { ok: true };
+}
+
+/**
  * 예산 나누기 저장. 카테고리별 금액(만 원 정수)과 분류를 받아 금액은 원으로 저장. 끝나면 back 분류의 예산 탭으로.
  * 화면에서 막아도 여기서 다시 확인 (총예산 100만 원 이상, 만 원 단위, 모르는 카테고리는 무시)
  */
