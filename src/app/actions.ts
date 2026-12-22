@@ -816,45 +816,22 @@ export async function addBudgetGroup(rawName: string): Promise<Result<{ group: s
   return { ok: true, group };
 }
 
-/**
- * 금액 옮기기: from 카테고리의 예산 man(만 원)과 고른 결제·지출(items: 'g:항목 id' | 'x:안 묶인 결제 id')을 to 카테고리로.
- * 총예산과 기록 금액은 그대로고 속한 카테고리만 바뀜. 모두 한 트랜잭션
- */
-export async function moveBudgetMoney(input: { from: string; to: string; man: number; items: string[] }): Promise<Result> {
+/** 결제·지출 항목을 다른 카테고리로 (상세 화면에서 바로). 계약금·잔금처럼 같은 항목의 결제는 같이 옮김. 옮겼으면 true */
+export async function moveExpenseCategory(id: string, category: string): Promise<boolean> {
   const db = await scoped();
-  const cats = await getCategories();
-  const from = cats.find((c) => c.id === input?.from);
-  const to = cats.find((c) => c.id === input?.to);
-  if (!from || !to || from.id === to.id) return { ok: false, error: "옮길 카테고리를 골라 주세요" };
-  const man = Number(input.man);
-  if (!Number.isInteger(man) || man < 0) return { ok: false, error: "금액은 만 원 단위로 입력해 주세요" };
-  const amount = man * 10_000;
-  if (amount > from.budget) return { ok: false, error: "지금 예산보다 많이 옮길 수 없어요" };
-  const keys = (Array.isArray(input.items) ? input.items : []).map(String);
-  const idsOf = (prefix: string) => keys.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
-  const groupIds = idsOf("g:");
-  const looseIds = idsOf("x:");
-  if (!amount && !groupIds.length && !looseIds.length) return { ok: false, error: "옮길 금액이나 결제·지출을 골라 주세요" };
-
-  const me = await getMe();
-  const moved = await db.$transaction(async (tx) => {
-    if (amount) {
-      // 그 사이 상대가 예산을 줄였으면 0 아래로 내려가지 않게 여기서 다시 확인
-      const { count } = await tx.category.updateMany({ where: { id: from.id, budget: { gte: amount } }, data: { budget: { decrement: amount } } });
-      if (!count) return false;
-      await tx.category.update({ where: { id: to.id }, data: { budget: { increment: amount } } });
-    }
-    const data = { category: to.name, updatedBy: me };
-    if (groupIds.length) {
-      await tx.expenseGroup.updateMany({ where: { id: { in: groupIds }, category: from.name }, data });
-      await tx.expense.updateMany({ where: { groupId: { in: groupIds }, category: from.name }, data });
-    }
-    if (looseIds.length) await tx.expense.updateMany({ where: { id: { in: looseIds }, groupId: null, category: from.name }, data });
-    return true;
-  });
-  if (!moved) return { ok: false, error: "예산이 그 사이 바뀌었어요. 새로 고쳐 주세요" };
+  const [x, cats, me] = await Promise.all([
+    db.expense.findUnique({ where: { id: String(id) }, select: { id: true, groupId: true } }),
+    getCategories(),
+    getMe(),
+  ]);
+  if (!x || !cats.some((c) => c.name === category)) return false;
+  const data = { category, updatedBy: me };
+  await db.$transaction([
+    db.expense.updateMany({ where: x.groupId ? { groupId: x.groupId } : { id: x.id }, data }),
+    ...(x.groupId ? [db.expenseGroup.updateMany({ where: { id: x.groupId }, data })] : []),
+  ]);
   refresh();
-  return { ok: true };
+  return true;
 }
 
 /**

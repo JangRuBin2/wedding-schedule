@@ -131,47 +131,32 @@ test("예산 탭의 + 로 분류를 추가하면 바로 그 분류가 열리고 
   await expect(page.locator("section.hero p.num")).toHaveText("900만 원");
 });
 
-test("예산 금액과 기록한 결제를 다른 분류로 옮기면 두 분류의 합계만 바뀌고 전체는 그대로다", async ({ page, context }) => {
+test("결제를 열어 카테고리만 바꾸면 계약금·잔금이 함께 옮겨지고, 되돌릴 수 있다", async ({ page, context }) => {
   const couple = await createCouple();
-  const other = await createCouple();
-  for (const c of [couple, other]) await sql(`UPDATE "Category" SET budget = 10000000 WHERE "coupleId" = $1 AND name = '예식'`, [c.id]);
-  await createExpense(couple, "냉장고", { amount: 2_000_000, category: "예식" });
   await createExpense(couple, "식대", { amount: 3_000_000, category: "예식" });
-  // 계약금·잔금으로 묶인 항목은 통째로 옮겨진다
   await sql(`INSERT INTO "ExpenseGroup" (id, "coupleId", title, category, "updatedAt") VALUES ($1,$2,'세탁기','예식',now())`, [`g${couple.id}`, couple.id]);
+  let id = "";
   for (const label of ["계약금", "잔금"]) {
-    const x = await createExpense(couple, `세탁기 ${label}`, { amount: 500_000, category: "예식" });
-    await sql(`UPDATE "Expense" SET "groupId" = $1, label = $2 WHERE id = $3`, [`g${couple.id}`, label, x.id]);
+    ({ id } = await createExpense(couple, `세탁기 ${label}`, { amount: 500_000, category: "예식" }));
+    await sql(`UPDATE "Expense" SET "groupId" = $1, label = $2 WHERE id = $3`, [`g${couple.id}`, label, id]);
   }
   await loginAs(context, couple.owner);
+  const expectSpent = async (group: string, amount: string) => {
+    await gotoPage(page, `/budget?group=${encodeURIComponent(group)}`, "예산");
+    await expect(budgetStat(page, "지출")).toHaveText(amount);
+  };
 
-  await gotoBudget(page);
-  await page.getByRole("link", { name: "금액 옮기기" }).click();
-  await waitForHeading(page, "금액 옮기기");
-  await page.getByLabel("어디서").selectOption({ label: "예식" });
-  await page.getByLabel("어디로").selectOption({ label: "신혼집" });
-  const submit = page.getByRole("button", { name: "옮기기" });
-  await expect(submit).toBeDisabled();
-  await page.getByLabel("옮길 예산").fill("1001");
-  await expect(page.getByText("지금 예산보다 많이 옮길 수 없어요")).toBeVisible();
-  await expect(submit).toBeDisabled();
-  await page.getByLabel("옮길 예산").fill("400");
-  await page.getByRole("checkbox", { name: /냉장고/ }).check();
-  await page.getByRole("checkbox", { name: /세탁기.*100만 원/ }).check();
-  await submit.click();
-  await waitForHeading(page, "예산");
+  await gotoPage(page, `/expenses/${id}`, "세탁기");
+  await page.getByLabel("카테고리").selectOption("신혼집");
+  await expect(page.getByText("옮겼어요")).toBeVisible();
+  await expectSpent("신혼집", "100만 원");
+  await expectSpent("결혼식", "300만 원");
 
-  const total = page.locator("section.hero p.num");
-  const groups = page.getByRole("navigation", { name: "예산 분류" });
-  await expect(total).toHaveText("1,000만 원");
-  await expect(budgetStat(page, "지출")).toHaveText("600만 원");
-  await groups.getByRole("link", { name: "신혼집" }).click();
-  await expect(total).toHaveText("400만 원");
-  await expect(budgetStat(page, "지출")).toHaveText("300만 원");
-  await groups.getByRole("link", { name: "결혼식" }).click();
-  await expect(total).toHaveText("600만 원");
-  await expect(budgetStat(page, "지출")).toHaveText("300만 원");
-
-  expect(await sql(`SELECT category FROM "ExpenseGroup" WHERE id = $1`, [`g${couple.id}`])).toEqual([{ category: "신혼집" }]);
-  expect(await sql(`SELECT budget FROM "Category" WHERE "coupleId" = $1 AND name = '예식'`, [other.id])).toEqual([{ budget: 10_000_000 }]);
+  await gotoPage(page, `/expenses/${id}`, "세탁기");
+  await page.getByLabel("카테고리").selectOption("스드메");
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await expect(page.getByRole("button", { name: "되돌리기" })).toHaveCount(0);
+  await expect(page.getByLabel("카테고리")).toBeEnabled();
+  await expect(page.getByLabel("카테고리")).toHaveValue("신혼집");
+  expect(await sql(`SELECT DISTINCT category FROM "Expense" WHERE "groupId" = $1`, [`g${couple.id}`])).toEqual([{ category: "신혼집" }]);
 });
