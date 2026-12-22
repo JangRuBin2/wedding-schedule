@@ -5,6 +5,7 @@ import { budgetSummary, stackPct } from "@/lib/budget";
 import { ALL_GROUPS, budgetHref, groupOf, groupsOf } from "@/lib/budget-groups";
 import { colorOf, soft } from "@/lib/meta";
 import { won } from "@/lib/money";
+import { AddBudgetGroup } from "@/components/AddBudgetGroup";
 import { CategoryDot } from "@/components/CategoryDot";
 import { ExpenseRow } from "@/components/ExpenseRow";
 import { UsageBar } from "@/components/UsageBar";
@@ -52,15 +53,18 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
           <Link href={editHref} className="text-[13px] font-semibold text-sub">
             예산 설정
           </Link>
+          <Link href={budgetHref(group, "/budget/move")} className="text-[13px] font-semibold text-sub">
+            금액 옮기기
+          </Link>
           <Link href="/expenses/new" className="btn !px-3 !py-1.5 text-[13px]">
             + 결제·지출
           </Link>
         </span>
       </header>
 
-      {groups.length > 1 && (
-        <nav aria-label="예산 분류" className="flex flex-wrap gap-2">
-          {[null, ...groups].map((g) => (
+      <nav aria-label="예산 분류" className="flex flex-wrap gap-2">
+        {groups.length > 1 &&
+          [null, ...groups].map((g) => (
             <Link
               key={g ?? ALL_GROUPS}
               href={budgetHref(g)}
@@ -70,8 +74,8 @@ export default async function BudgetPage({ searchParams }: { searchParams: Promi
               {g ?? ALL_GROUPS}
             </Link>
           ))}
-        </nav>
-      )}
+        <AddBudgetGroup />
+      </nav>
 
       <section className="hero space-y-4 p-5">
         <div>
