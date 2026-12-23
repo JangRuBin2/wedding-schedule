@@ -1,14 +1,24 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * 설명 툴팁. 화면에는 작은 ⓘ 만 두고, 누르면(휴대폰) 또는 마우스를 올리면(컴퓨터) 말풍선으로 보여 줌.
- * 바깥을 누르거나 Esc 를 누르면 닫힘
+ * 바깥을 누르거나 Esc 를 누르면 닫힘. 아래 자리가 모자라면 위로 열림
  */
 export function Tip({ children, label = "설명 보기", align = "left" }: { children: React.ReactNode; label?: string; align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const tipRef = useRef<HTMLSpanElement>(null);
   const id = useId();
+
+  // 화면 맨 아래에서 아래로 열면 페이지가 길어져 스크롤바가 생기고, ⓘ 가 옆으로 밀려 열림·닫힘이 되풀이됨 (화면 떨림)
+  useLayoutEffect(() => {
+    if (!open) return setUp(false);
+    const tip = tipRef.current!.getBoundingClientRect();
+    const top = ref.current!.getBoundingClientRect().top;
+    setUp(tip.bottom > document.documentElement.clientHeight && top > tip.height + 6);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -49,11 +59,12 @@ export function Tip({ children, label = "설명 보기", align = "left" }: { chi
       </button>
       {open && (
         <span
+          ref={tipRef}
           id={id}
           role="tooltip"
-          className={`absolute top-full z-30 mt-1.5 w-max max-w-[240px] rounded-xl bg-ink px-3 py-2 text-left text-[12px] leading-relaxed font-normal whitespace-normal text-paper shadow-lg ${
-            align === "right" ? "right-0" : "left-0"
-          }`}
+          className={`absolute z-30 w-max max-w-[240px] rounded-xl bg-ink px-3 py-2 text-left text-[12px] leading-relaxed font-normal whitespace-normal text-paper shadow-lg ${
+            up ? "bottom-full mb-1.5" : "top-full mt-1.5"
+          } ${align === "right" ? "right-0" : "left-0"}`}
         >
           {children}
         </span>
