@@ -160,6 +160,13 @@ export default async function SettingsPage() {
         <h2 className="section-title">앱</h2>
         <ul className="card ledger mb-3 !py-1">
           {support && <Row href="/settings/support" label="☕ 개발자에게 커피 한 잔">{""}</Row>}
+          {/* 매뉴얼은 public/manual 의 정적 화면이라 Link 가 아닌 a 로 엶 */}
+          <li>
+            <a href="/manual" className="flex items-center gap-3 py-3">
+              <span className="min-w-0 flex-1 text-[15px] font-semibold">사용 매뉴얼</span>
+              <span className="text-faint" aria-hidden>›</span>
+            </a>
+          </li>
           <Row href="/privacy" label="개인정보처리방침">{""}</Row>
           <Row href="/terms" label="이용약관">{""}</Row>
         </ul>
