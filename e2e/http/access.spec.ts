@@ -50,6 +50,20 @@ test.describe("로그인 없이 열리는 주소", () => {
     }
   });
 
+  test("사용 매뉴얼 화면·그림·PDF", async ({ request }) => {
+    const page = await request.get("/manual", { maxRedirects: 0 });
+    expect(page.status()).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("봄날 사용 매뉴얼");
+    const files = new Set([...html.matchAll(/(?:src|href)="(\/manual\/[^"]+)"/g)].map((m) => m[1]));
+    expect(files.size).toBeGreaterThan(1);
+    for (const file of files) {
+      const res = await request.get(file, { maxRedirects: 0 });
+      expect(res.status(), file).toBe(200);
+      expect(res.headers()["content-type"], file).toMatch(file.endsWith(".pdf") ? "application/pdf" : "image/jpeg");
+    }
+  });
+
   test("앱 확인 파일(assetlinks)은 이 패키지와 지문을 JSON 으로 준다", async ({ request }) => {
     const res = await request.get("/.well-known/assetlinks.json");
     expect(res.status()).toBe(200);
