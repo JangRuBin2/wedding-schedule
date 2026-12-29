@@ -9,7 +9,7 @@ export function budgetSummary(cats: Cat[], pays: Pay[]) {
     const planned = mine.filter((p) => !p.done).reduce((n, p) => n + p.amount!, 0);
     return { ...c, paid, planned, over: c.budget > 0 ? Math.max(0, paid + planned - c.budget) : 0 };
   });
-  // 지워진 카테고리 이름이 남은 결제가 있으면 따로 (보통은 '기타'로 옮겨져서 없음)
+  // 지워진 카테고리 이름이 남은 결제가 있으면 따로 (보통은 카테고리와 같이 지워져서 없음)
   const known = new Set(cats.map((c) => c.name));
   const orphan = pays.filter((p) => !known.has(p.category) && p.amount);
   const total = rows.reduce((n, r) => n + r.budget, 0);

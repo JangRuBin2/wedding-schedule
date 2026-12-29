@@ -1,12 +1,15 @@
 import { EVENT_SUGGESTIONS, type CategoryInfo } from "@/lib/meta";
 import { CategoryPicker } from "./CategoryPicker";
 import { SuggestInput } from "./SuggestInput";
-import { TimeFields, Toggle } from "./TimeFields";
+import { DateField } from "./DateField";
+import { TimeFields } from "./TimeFields";
 
 type Values = {
   title?: string;
   category?: string;
   date?: string;
+  /** 수정인데 날짜가 없으면 true ('날짜 미정'이 켜진 채로) */
+  undated?: boolean;
   startTime?: string | null;
   endTime?: string | null;
   place?: string | null;
@@ -25,13 +28,7 @@ export function EventFields({ categories, v = {}, withMemo = true }: { categorie
         <label htmlFor="event-title" className="label block">제목</label>
         <SuggestInput id="event-title" name="title" defaultValue={v.title} suggestions={EVENT_SUGGESTIONS} placeholder="예) 스튜디오 촬영" required maxLength={100} />
       </div>
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <label htmlFor="date" className="label">날짜</label>
-          <Toggle name="undated" label="날짜 미정" defaultChecked={false} />
-        </div>
-        <input id="date" name="date" type="date" defaultValue={v.date} className="input" />
-      </div>
+      <DateField date={v.date} undated={v.undated} />
       <TimeFields start={v.startTime} end={v.endTime} />
       <label className="block space-y-1.5">
         <span className="label">장소</span>

@@ -46,7 +46,7 @@ export default async function SettingsPage() {
         <h2 className="section-title">우리 결혼식</h2>
         <ul className="card ledger !py-1">
           <Row href="/settings/wedding" label="결혼식 날짜·장소">
-            {wedding?.date ? `${dateLabel(wedding.date)}${wedding.place ? ` · ${wedding.place}` : ""}` : "미설정"}
+            {[wedding?.date && dateLabel(wedding.date), wedding?.place].filter(Boolean).join(" · ") || "미설정"}
           </Row>
           <Row href="/settings/names" label="우리 둘 이름">
             {names.length ? names.join(" · ") : "미설정"}

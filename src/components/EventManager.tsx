@@ -118,7 +118,7 @@ export function EventManager({ events }: { events: ManagedEvent[] }) {
               type="button"
               disabled={!picked.size || pending}
               onClick={() => {
-                if (confirm(`이벤트 ${picked.size}개를 삭제할까요?\n포함된 할 일과 사진도 함께 삭제되며 되돌릴 수 없어요. (결제·지출 기록은 남아요)`)) run(deleteEvents);
+                if (confirm(`이벤트 ${picked.size}개를 삭제할까요?\n포함된 할 일·사진·첨부도 함께 삭제되며 되돌릴 수 없어요. (결제·지출 기록은 남아요)`)) run(deleteEvents);
               }}
               className="btn-ghost !bg-spend-soft !text-spend disabled:opacity-40"
             >

@@ -2,16 +2,14 @@
 import { useState, type ReactNode } from "react";
 import { KINDS, type Kind } from "@/lib/meta";
 
-/**
- * 작성 화면 맨 위의 종류 고르기(이벤트·할 일·결제). 고른 종류의 칸만 보이고,
- * 나머지 칸은 fieldset disabled 라 저장할 때 같이 보내지지도, 필수 검사에 걸리지도 않음
- */
+/** 작성 화면 맨 위의 종류 고르기(이벤트·할 일·결제). 종류마다 폼이 따로라 고른 것만 저장됨. 바꿔도 적던 내용은 남아 있음 */
 export function KindSwitch({ initial, sections }: { initial: Kind; sections: Record<Kind, ReactNode> }) {
   const [kind, setKind] = useState<Kind>(initial);
   return (
     <>
-      <fieldset className="space-y-1.5">
-        <legend className="label mb-1.5">종류</legend>
+      <fieldset className="card space-y-1.5">
+        <legend className="sr-only">종류</legend>
+        <p className="label mb-1.5" aria-hidden>종류</p>
         <div className="grid grid-cols-3 gap-2">
           {(Object.keys(KINDS) as Kind[]).map((k) => {
             const on = kind === k;
@@ -33,9 +31,9 @@ export function KindSwitch({ initial, sections }: { initial: Kind; sections: Rec
         </div>
       </fieldset>
       {(Object.keys(sections) as Kind[]).map((k) => (
-        <fieldset key={k} disabled={kind !== k} hidden={kind !== k} className="space-y-5">
+        <div key={k} hidden={kind !== k}>
           {sections[k]}
-        </fieldset>
+        </div>
       ))}
     </>
   );

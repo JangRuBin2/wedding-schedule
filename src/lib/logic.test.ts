@@ -97,6 +97,12 @@ test("곧 할 일: 밀린 것 먼저, 30일 안만, 끝난 건 빼고, 같은 �
   assert.equal(soon[0].eventTitle, "웨딩홀 계약");
 });
 
+test("캘린더: 이벤트에 연결하지 않은 결제도 나온다", () => {
+  const items = scheduleItems([], [{ id: "x1", title: "드레스 잔금", category: "스드메", date: fromYmd("2027-03-10")!, paid: false, amount: 500_000 }]);
+  assert.equal(items.length, 1);
+  assert.deepEqual([items[0].kind, items[0].id, items[0].eventId, items[0].category, items[0].done], ["due", "x1", null, "스드메", false]);
+});
+
 test("예산: 냈어요는 낸 돈, 아직은 낼 돈, 금액 없는 결제는 빼고, 초과 계산", () => {
   const s = budgetSummary(
     [

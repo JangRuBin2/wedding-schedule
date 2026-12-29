@@ -1,10 +1,12 @@
 import { notFound } from "next/navigation";
 import { scoped } from "@/lib/tenant";
 import { FALLBACK_CATEGORY } from "@/lib/meta";
+import { won } from "@/lib/money";
 import { CategoryFields } from "@/components/CategoryFields";
-import { SubmitButton } from "@/components/SubmitButton";
+import { DeleteCategory } from "@/components/DeleteCategory";
+import { SaveForm } from "@/components/SaveForm";
 import { WriteHeader } from "@/components/WriteHeader";
-import { deleteCategory, updateCategory } from "../../../../actions";
+import { updateCategory } from "../../../../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -14,20 +16,28 @@ export default async function EditCategoryPage({ params }: { params: Promise<{ i
   const c = await db.category.findUnique({ where: { id } });
   if (!c) notFound();
   const isFallback = c.name === FALLBACK_CATEGORY;
-  const used = await db.event.count({ where: { category: c.name } });
+  const [used, pays] = await Promise.all([
+    db.event.count({ where: { category: c.name } }),
+    db.expense.aggregate({ where: { category: c.name }, _count: true, _sum: { amount: true } }),
+  ]);
+  const linked = [used > 0 && `이벤트 ${used}개`, pays._count > 0 && `결제·지출 ${pays._count}건`].filter(Boolean).join(", ");
   return (
     <main className="space-y-6">
-      <WriteHeader back="/settings/categories" backLabel="취소" title="카테고리 수정" sub={used ? `이벤트 ${used}개가 이 카테고리에 속해 있어요. 이름을 바꾸면 함께 바뀌어요` : undefined} />
-      <form action={updateCategory} className="card space-y-5">
+      <WriteHeader back="/settings/categories" backLabel="취소" title="카테고리 수정" sub={linked ? `이 카테고리를 쓰는 곳: ${linked}. 이름을 바꾸면 함께 바뀌어요` : undefined} />
+      <SaveForm action={updateCategory}>
         <input type="hidden" name="id" value={c.id} />
         <CategoryFields name={c.name} color={c.color} lockName={isFallback} />
-        <SubmitButton pendingText="저장 중…" className="w-full">저장</SubmitButton>
-      </form>
+      </SaveForm>
       {!isFallback && (
-        <form action={deleteCategory.bind(null, c.id)} className="text-center">
-          <SubmitButton base="btn-ghost" className="!text-spend" pendingText="삭제 중…">이 카테고리 삭제</SubmitButton>
-          {used > 0 && <p className="mt-1.5 text-[12px] text-sub">이벤트 {used}개는 '{FALLBACK_CATEGORY}'로 이동해요</p>}
-        </form>
+        <DeleteCategory
+          id={c.id}
+          name={c.name}
+          lines={[
+            ...(used > 0 ? [`이벤트 ${used}개 (할 일·사진·첨부 포함)`] : []),
+            ...(pays._count > 0 ? [`결제·지출 ${pays._count}건${pays._sum.amount ? ` · ${won(pays._sum.amount)}` : ""} (첨부 포함)`] : []),
+            ...(c.budget > 0 ? [`정해 둔 예산 ${won(c.budget)}`] : []),
+          ]}
+        />
       )}
     </main>
   );

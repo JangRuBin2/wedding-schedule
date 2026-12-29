@@ -3,8 +3,8 @@ import { shortDate } from "@/lib/dates";
 
 type Option = { id: string; title: string; category: string; date: Date | null; done: boolean };
 
-/** 할 일·결제를 넣을 이벤트 고르기. 안 끝난 이벤트 먼저, 날짜 있으면 같이 보여 줌 */
-export function EventSelect({ events }: { events: Option[] }) {
+/** 할 일을 넣을 이벤트 고르기. 안 끝난 이벤트 먼저, 날짜 있으면 같이 보여 줌 */
+export function EventSelect({ events, value = "" }: { events: Option[]; value?: string }) {
   if (events.length === 0) {
     return (
       <p className="rounded-xl bg-blush px-3 py-3 text-[13px] text-sub">
@@ -20,7 +20,7 @@ export function EventSelect({ events }: { events: Option[] }) {
   return (
     <label className="block space-y-1.5">
       <span className="label">이벤트</span>
-      <select name="eventId" required defaultValue="" className="input">
+      <select name="eventId" required defaultValue={value} className="input">
         <option value="" disabled>
           이벤트 선택
         </option>

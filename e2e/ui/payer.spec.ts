@@ -39,7 +39,7 @@ test("세로로 긴 캡처를 첨부해도 가로가 줄지 않아 글씨를 읽
   await fillNewExpense(page, "헤어 메이크업", [{ amount: "300000" }]);
   await attachFiles(page, [{ name: "capture.png", mimeType: "image/png", buffer }]);
   await clickSaveExpense(page, "헤어 메이크업");
-  const thumb = page.getByRole("img", { name: "계약금 증빙 1" });
+  const thumb = page.locator('main article img[src$="?size=thumb"]');
   await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(400);
   const saved = await sql(`SELECT r.width, r.height FROM "Receipt" r JOIN "Expense" e ON e.id = r."expenseId" WHERE e."coupleId" = $1`, [couple.id]);
   expect(saved).toEqual([{ width: 1080, height: 6000 }]);

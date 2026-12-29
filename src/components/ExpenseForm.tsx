@@ -1,63 +1,29 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { addReceipt, appendReceiptChunk, finishReceiptFile, saveExpenseGroup, startReceiptFile } from "@/app/actions";
-import { ACCEPT, CHUNK, fileMime, MAX_FILE, sizeLabel } from "@/lib/attach";
-import { PART_LABELS, type ExpensePart as Part, type ReceiptInfo } from "@/lib/meta";
+import { saveExpenseGroup } from "@/app/actions";
+import { PART_LABELS, type ExpensePart as Part } from "@/lib/meta";
 import { won } from "@/lib/money";
-import { shrink, thumbnail } from "@/lib/shrink";
-import { FileTile } from "./FileTile";
+import { uploadAttachment } from "@/lib/upload-file";
+import { AttachmentRow } from "./AttachmentRow";
+import { FilePicker, RemoveButton } from "./FilePicker";
 import { PayerField } from "./PayerField";
 import { SuggestInput } from "./SuggestInput";
 
-const MAX_RECEIPTS = 10;
 /** 항목 이름 추천 (뒤에 결제 이름이 붙음) */
 const NEW_SUGGESTIONS = ["드레스", "스튜디오", "헤어 메이크업", "웨딩홀", "플래너", "스냅", "본식 영상", "예물", "신혼여행", "식대", "부케", "청첩장 인쇄", "답례품"];
 const toNum = (s: string) => Number(s.replace(/,/g, "")) || 0;
 /** 저장할 칸: 금액을 적었거나, 결제 예정인데 날짜를 골랐으면 */
 const isActive = (p: Part) => toNum(p.amount) > 0 || (!p.paid && !!p.date);
 const groupDigits = (s: string) => s.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 10).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-const isImage = (f: File) => f.type.startsWith("image/") && !fileMime(f.name);
 const blank = (key: number, label: string, paid: boolean, date = ""): Part => ({ key, label, paid, amount: "", date, memo: "", payer: "", receipts: [] });
 
-/** 파일 하나를 2MB 씩 나눠 올림 (Vercel 요청 한도 4.5MB 때문에 한 번에 못 보냄) */
-async function uploadFile(expenseId: string, file: File, onProgress: (pct: number) => void) {
-  const start = await startReceiptFile(expenseId, { name: file.name, size: file.size });
-  if (!start.ok) throw new Error(start.error);
-  for (let offset = 0; offset < file.size; offset += CHUNK) {
-    const part = new FormData();
-    part.set("id", start.id);
-    part.set("offset", String(offset));
-    part.set("chunk", file.slice(offset, offset + CHUNK), "chunk");
-    // 조각 하나는 한 번 더 시도 (같은 조각을 두 번 보내도 서버가 한 번만 붙임)
-    let r = await appendReceiptChunk(part).catch(() => null);
-    if (!r?.ok) r = await appendReceiptChunk(part);
-    if (!r.ok) throw new Error(r.error);
-    onProgress(Math.min(100, Math.round(((offset + CHUNK) / file.size) * 100)));
-  }
-  const done = await finishReceiptFile(start.id);
-  if (!done.ok) throw new Error(done.error);
-}
-
-async function uploadImage(expenseId: string, file: File) {
-  const full = await shrink(file, 2000, 0.85, 1_900_000);
-  const thumb = await thumbnail(file);
-  const one = new FormData();
-  one.set("expenseId", expenseId);
-  one.set("photo", full.blob, "receipt.jpg");
-  one.set("thumb", thumb, "thumb.jpg");
-  one.set("w", String(full.w));
-  one.set("h", String(full.h));
-  const r = await addReceipt(one);
-  if (!r.ok) throw new Error(r.error);
-}
-
-/** 수정이면 groupId·title(항목 이름)·parts(그 항목의 결제들), focus 는 연 결제 (저장 뒤 그 화면으로) */
-type Initial = { groupId?: string; title?: string; date: string; paid?: boolean; parts?: Part[]; focus?: string };
+/** 수정이면 groupId·title(항목 이름)·parts(그 항목의 결제들), focus 는 연 결제 (저장 뒤 그 화면으로). to 가 있으면 저장 뒤 그 주소로 (홈의 추가 화면) */
+type Initial = { groupId?: string; title?: string; date: string; paid?: boolean; parts?: Part[]; focus?: string; to?: string };
 
 /**
  * 결제·지출 항목 작성·수정 (작성 화면). 항목(이름·카테고리·이벤트) 아래 결제 칸(계약금·잔금…)마다 상태·금액·날짜·메모·첨부.
- * 칸을 먼저 저장한 뒤 칸마다 새로 고른 첨부를 하나씩 올림: 이미지는 줄여서, 파일(PDF·한글·엑셀 등 5MB 까지)은 그대로 나눠서.
+ * 칸을 먼저 저장한 뒤 칸마다 새로 고른 첨부(문서·이미지 5MB 까지)를 하나씩 그대로 나눠 올림.
  * 업로드가 중간에 실패하면 결제는 이미 저장된 상태라 받은 id 로 다시 시도(중복으로 안 생김).
  * 저장된 결제는 ✕ 로 지울 수 있음 (저장할 때 지워짐, 그 전엔 되돌리기). 카테고리·이벤트 칸은 서버에서 그린 걸 받아서 끼움
  */
@@ -92,8 +58,10 @@ export function ExpenseForm({ initial, payers, categoryField, eventField }: { in
     setError("");
     try {
       // 적다 만 칸(메모·첨부만 있고 금액·날짜 없음)은 그냥 버려지지 않게 알려 줌
-      const half = parts.find((p) => !p.id && !isActive(p) && (p.memo.trim() || files[p.key]?.length));
-      if (half) throw new Error(`${half.label}: 금액이나 날짜를 적어 주세요`);
+      // (새 기록의 첫 칸에 미리 넣어 둔 오늘 날짜는 적은 걸로 안 침)
+      const typedDate = (p: Part) => p.date && !(isNew && p === parts[0] && p.date === initial.date);
+      const half = parts.find((p) => !p.id && !isActive(p) && (p.memo.trim() || files[p.key]?.length || p.payer.trim() || typedDate(p)));
+      if (half) throw new Error(half.paid ? `${half.label}: 낸 금액을 적어 주세요` : `${half.label}: 금액이나 날짜를 적어 주세요`);
       if (!toSend.length) throw new Error("결제 금액이나 날짜를 하나 이상 적어 주세요");
       setStatus("저장 중…");
       const fd = new FormData(form);
@@ -119,14 +87,13 @@ export function ExpenseForm({ initial, payers, categoryField, eventField }: { in
         const { key, id, f } = queue[i];
         const label = `첨부 올리는 중 ${i + 1}/${queue.length}`;
         setStatus(label);
-        if (isImage(f)) await uploadImage(id, f);
-        else await uploadFile(id, f, (pct) => setStatus(`${label} · ${pct}%`));
+        await uploadAttachment("budget", id, f, (pct) => setStatus(`${label} · ${pct}%`));
         setFiles((prev) => ({ ...prev, [key]: (prev[key] ?? []).filter((x) => x !== f) }));
       }
       setStatus("완료");
       // 상세 화면은 항목 전체를 보여 줌: 수정이면 연 결제, 새로 적었으면 첫 결제로
       const focus = initial.focus && r.ids.includes(initial.focus) ? initial.focus : r.ids[0];
-      router.replace(`/expenses/${focus}`);
+      router.replace(initial.to ?? `/expenses/${focus}`);
       router.refresh();
     } catch (e) {
       setStatus("");
@@ -144,7 +111,7 @@ export function ExpenseForm({ initial, payers, categoryField, eventField }: { in
     >
       <div className="space-y-1.5">
         <label htmlFor="expense-title" className="label block">항목</label>
-        <SuggestInput id="expense-title" name="title" defaultValue={initial.title} suggestions={NEW_SUGGESTIONS} placeholder="예: 헤어 메이크업" required maxLength={50} />
+        <SuggestInput id="expense-title" name="title" defaultValue={initial.title} suggestions={NEW_SUGGESTIONS} placeholder="예: 헤어 메이크업" required maxLength={60} />
       </div>
 
       {categoryField}
@@ -320,14 +287,27 @@ function PartRow({
             placeholder="메모 (예: 카드 3개월 할부, 현금영수증 신청)"
             className="input resize-none text-[14px]"
           />
-          <Attachments
+          <FilePicker
             label={part.label}
-            kept={kept}
             files={files}
             disabled={disabled}
             onFiles={onFiles}
-            onRemoveReceipt={onRemoveReceipt}
             onError={onError}
+            keptCount={kept.length}
+            kept={kept.map((r) => {
+              const name = r.name ?? `${part.label} 증빙`;
+              return (
+                <AttachmentRow key={r.id} file={r} alt={`${part.label} 증빙`}>
+                  <RemoveButton
+                    name={name}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (window.confirm(`'${name}' 첨부를 삭제할까요? 저장하면 지워져요`)) onRemoveReceipt(r.id);
+                    }}
+                  />
+                </AttachmentRow>
+              );
+            })}
           />
         </div>
       ) : (
@@ -336,141 +316,5 @@ function PartRow({
         </button>
       )}
     </div>
-  );
-}
-
-/** 결제 한 건의 첨부: 저장된 것 + 새로 고른 것, 그리고 더하기 */
-function Attachments({
-  label,
-  kept,
-  files,
-  disabled,
-  onFiles,
-  onRemoveReceipt,
-  onError,
-}: {
-  label: string;
-  kept: ReceiptInfo[];
-  files: File[];
-  disabled: boolean;
-  onFiles: (fs: File[]) => void;
-  onRemoveReceipt: (id: string) => void;
-  onError: (msg: string) => void;
-}) {
-  const picker = useRef<HTMLInputElement>(null);
-  const [urls, setUrls] = useState<string[]>([]);
-  useEffect(() => {
-    const next = files.map((f) => (isImage(f) ? URL.createObjectURL(f) : ""));
-    setUrls(next);
-    return () => next.forEach((u) => u && URL.revokeObjectURL(u));
-  }, [files]);
-  const room = MAX_RECEIPTS - kept.length - files.length;
-
-  const pick = (list: FileList | null) => {
-    const problems: string[] = [];
-    const picked = [...(list ?? [])].filter((f) => {
-      if (isImage(f)) return true;
-      if (!fileMime(f.name)) problems.push(`${f.name}: 이 형식은 첨부할 수 없어요`);
-      else if (f.size > MAX_FILE) problems.push(`${f.name}: 5MB 가 넘어요 (${sizeLabel(f.size)})`);
-      else return true;
-      return false;
-    });
-    const fit = picked.slice(0, Math.max(0, room));
-    if (picked.length > fit.length) problems.push(`첨부는 결제 하나에 ${MAX_RECEIPTS}개까지예요. ${fit.length}개만 추가했어요`);
-    onError(problems.join("\n"));
-    onFiles([...files, ...fit]);
-  };
-
-  return (
-    <div className="space-y-1.5">
-      <ul className="grid grid-cols-4 gap-2">
-        {kept.map((r) => (
-          <Thumb
-            key={r.id}
-            src={r.name ? "" : `/api/receipts/${r.id}?size=thumb`}
-            file={r.name ? { name: r.name, size: r.size ?? 0 } : undefined}
-            alt={r.name ?? `${label} 증빙`}
-            onRemove={() => onRemoveReceipt(r.id)}
-            disabled={disabled}
-          />
-        ))}
-        {files.map((f, i) => (
-          <Thumb
-            key={`${f.name}-${f.size}-${i}`}
-            src={urls[i] ?? ""}
-            file={isImage(f) ? undefined : { name: f.name, size: f.size }}
-            alt={isImage(f) ? `${label} 새 증빙 ${i + 1}` : f.name}
-            isNew
-            onRemove={() => onFiles(files.filter((_, j) => j !== i))}
-            disabled={disabled}
-          />
-        ))}
-        {room > 0 && (
-          <li>
-            <button
-              type="button"
-              onClick={() => picker.current?.click()}
-              disabled={disabled}
-              aria-label={`${label} 첨부 더하기`}
-              className="flex aspect-square w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-line bg-paper text-sub disabled:opacity-50"
-            >
-              <span className="text-[20px] leading-none" aria-hidden>＋</span>
-              <span className="text-[11px] font-semibold">첨부</span>
-            </button>
-          </li>
-        )}
-      </ul>
-      <input
-        ref={picker}
-        type="file"
-        accept={ACCEPT}
-        multiple
-        className="sr-only"
-        tabIndex={-1}
-        aria-label={`${label} 첨부 고르기`}
-        onChange={(e) => {
-          pick(e.target.files);
-          e.target.value = "";
-        }}
-      />
-      <p className="text-[11px] text-faint">영수증·이체 캡처(자동으로 줄임), 계약서 PDF·한글·워드·엑셀(5MB 까지)</p>
-    </div>
-  );
-}
-
-function Thumb({
-  src,
-  alt,
-  onRemove,
-  disabled,
-  isNew,
-  file,
-}: {
-  src: string;
-  alt: string;
-  onRemove: () => void;
-  disabled: boolean;
-  isNew?: boolean;
-  file?: { name: string; size: number };
-}) {
-  return (
-    <li className="relative aspect-square overflow-hidden rounded-xl bg-paper">
-      {file ? (
-        <FileTile name={file.name} size={file.size} />
-      ) : (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} className="h-full w-full object-cover" />
-      )}
-      {isNew && <span className="absolute bottom-1 left-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold text-white">새로</span>}
-      <button
-        type="button"
-        onClick={onRemove}
-        disabled={disabled}
-        aria-label={`${alt} 빼기`}
-        className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-[13px] leading-none text-white"
-      >
-        ✕
-      </button>
-    </li>
   );
 }

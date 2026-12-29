@@ -74,9 +74,6 @@ export const EVENT_SUGGESTIONS = [
   "부케 고르기",
 ];
 
-/** 결제 이름 추천 */
-export const DUE_SUGGESTIONS = ["계약금", "중도금", "잔금", "추가금", "헬퍼비"];
-
 /** 지출 기록 항목 추천 */
 /** 결제 한 건의 이름. 제목은 '항목 + 이름'(헤어 메이크업 계약금), '전액'이면 항목 이름 그대로 */
 export const PART_LABELS = ["계약금", "중도금", "잔금", "추가금", "전액"] as const;
@@ -95,7 +92,7 @@ export function splitTitle(title: string): { base: string; label: string } {
 }
 export const joinTitle = (base: string, label: string) => (label === "전액" ? base : `${base} ${label}`);
 /** 저장된 첨부 하나 (작성 화면에서 보여 주고 지우기) */
-export type ReceiptInfo = { id: string; width: number; height: number; mime: string; name: string | null; size: number | null };
+export type ReceiptInfo = { id: string; width: number; height: number; mime: string; name: string | null; size: number | null; createdAt: Date };
 /** 작성·수정 화면의 결제 칸 하나. id 가 있으면 이미 저장된 건. 메모·첨부는 결제마다 */
 export type ExpensePart = { key: number; id?: string; label: string; paid: boolean; amount: string; date: string; memo: string; payer: string; receipts: ReceiptInfo[] };
 

@@ -14,6 +14,8 @@ import {
 import { Placeholder } from "@tiptap/extensions";
 import { saveNote } from "@/app/actions";
 import { DRAW_H, DrawingNode, EMPTY_DOC, MAX_NOTE_JSON, noteExtensions, type Drawing } from "@/lib/note-doc";
+import { uploadAttachment } from "@/lib/upload-file";
+import { FilePicker } from "../FilePicker";
 import { DrawingPad } from "./DrawingPad";
 import { DrawingSvg } from "./DrawingSvg";
 
@@ -59,13 +61,18 @@ const EditableDrawing = DrawingNode.extend({
 
 /**
  * 메모 쓰기·고치기 (작성 화면). 위 도구 막대로 글 꾸미기, '그리기'로 손그림 블록을 넣음.
- * 저장을 눌러야 서버에 남고, 저장 안 하고 나가려 하면 브라우저가 한 번 물어봄
+ * 저장을 눌러야 서버에 남고, 저장 안 하고 나가려 하면 브라우저가 한 번 물어봄.
+ * 새 메모면 첨부도 같이 고름 (저장한 뒤 올림). 고칠 때 첨부는 수정 화면의 첨부파일 칸에서
  */
 export function NoteEditor({ id, title: initialTitle = "", content }: { id?: string; title?: string; content?: JSONContent }) {
   const router = useRouter();
   const [title, setTitle] = useState(initialTitle);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  // 새 메모를 저장한 뒤 첨부만 실패했을 때, 다시 저장해도 메모가 또 생기지 않게 기억
+  const [savedId, setSavedId] = useState(id);
   const [error, setError] = useState("");
   const [newDrawing, setNewDrawing] = useState(false);
 
@@ -83,7 +90,7 @@ export function NoteEditor({ id, title: initialTitle = "", content }: { id?: str
 
   // 저장 안 한 채로 새로고침·닫기 하면 확인
   const leaveGuard = useRef(false);
-  leaveGuard.current = dirty && !saving;
+  leaveGuard.current = (dirty || files.length > 0) && !saving;
   useEffect(() => {
     const onLeave = (e: BeforeUnloadEvent) => {
       if (leaveGuard.current) e.preventDefault();
@@ -102,13 +109,21 @@ export function NoteEditor({ id, title: initialTitle = "", content }: { id?: str
     }
     setSaving(true);
     try {
-      const r = await saveNote({ id, title, content: doc });
+      const r = await saveNote({ id: savedId, title, content: doc });
       if (!r.ok) throw new Error(r.error);
+      setSavedId(r.id);
       setDirty(false);
+      for (const [i, f] of files.entries()) {
+        const label = `첨부 올리는 중 ${i + 1}/${files.length}`;
+        setStatus(label);
+        await uploadAttachment("note", r.id, f, (pct) => setStatus(`${label} · ${pct}%`));
+        setFiles((prev) => prev.filter((x) => x !== f));
+      }
       router.replace(`/notes/${r.id}`);
       router.refresh();
     } catch (e) {
       setSaving(false);
+      setStatus("");
       setError(e instanceof Error && e.message ? e.message : "저장하지 못했어요. 다시 시도해 주세요");
     }
   };
@@ -133,9 +148,14 @@ export function NoteEditor({ id, title: initialTitle = "", content }: { id?: str
         </div>
       </div>
 
-      {error && <p role="alert" className="text-[13px] font-semibold text-spend">{error}</p>}
+      {!id && (
+        <div className="card">
+          <FilePicker label="메모" files={files} disabled={saving} onFiles={setFiles} onError={setError} />
+        </div>
+      )}
+      {error && <p role="alert" className="whitespace-pre-line text-[13px] font-semibold text-spend">{error}</p>}
       <button type="button" onClick={save} disabled={!editor || saving} aria-busy={saving} className="btn w-full disabled:opacity-60">
-        {saving ? "저장 중…" : "저장"}
+        {saving ? status || "저장 중…" : "저장"}
       </button>
 
       {newDrawing && (

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getEvents, getWedding } from "@/lib/data";
+import { getEvents, getLoosePayments, getWedding } from "@/lib/data";
 import { dateLabel, daysUntil, fromYmd, timeLabel, ymd } from "@/lib/dates";
 import { won } from "@/lib/money";
 import { getCategories } from "@/lib/categories";
@@ -19,11 +19,11 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const now = new Date();
   const { date } = await searchParams;
   const initial = typeof date === "string" && fromYmd(date) ? date : undefined;
-  const [wedding, events, me, cats] = await Promise.all([getWedding(), getEvents(), getMe(), getCategories()]);
+  const [wedding, events, loose, me, cats] = await Promise.all([getWedding(), getEvents(), getLoosePayments(), getMe(), getCategories()]);
   if (!wedding) redirect("/start");
   const support = await supportPromptForHome(now);
 
-  const items = scheduleItems(events);
+  const items = scheduleItems(events, loose);
   const calItems: CalItem[] = items.map((i) => ({
     key: `${i.kind}-${i.id}`,
     id: i.id,
@@ -41,7 +41,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   }));
   const overdue = upcoming(items, now).filter((i) => i.days < 0);
   const dday = wedding.date ? daysUntil(wedding.date, now) : null;
-  const names = wedding.names.length === 2 ? `${wedding.names[0]} ♥ ${wedding.names[1]}` : null;
+  const names = wedding.names.join(" ♥ ");
 
   return (
     <main className="space-y-6">
@@ -69,6 +69,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
                 <Link href="/settings/wedding?back=/" className="font-semibold text-save underline underline-offset-2">
                   결혼식 날짜 정하기
                 </Link>
+                {wedding.place && ` · ${wedding.place}`}
               </>
             )}
           </p>
@@ -90,7 +91,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       {!kakaoEnabled() && !me && <MePicker names={wedding.names} />}
 
       {overdue.length > 0 && (
-        <Link href={`/events/${overdue[0].eventId}`} className="card flex items-center gap-3 !py-3">
+        <Link href={overdue[0].eventId ? `/events/${overdue[0].eventId}` : `/expenses/${overdue[0].id}`} className="card flex items-center gap-3 !py-3">
           <span className="rounded-full bg-spend-soft px-2 py-0.5 text-[11px] font-bold text-spend">밀림 {overdue.length}</span>
           <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">
             {overdue[0].title}

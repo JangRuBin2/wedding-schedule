@@ -10,7 +10,7 @@ export default async function NotesPage() {
   const db = await scoped();
   const notes = await db.note.findMany({
     orderBy: { updatedAt: "desc" },
-    select: { id: true, title: true, text: true, drawings: true, updatedAt: true, updatedBy: true },
+    select: { id: true, title: true, text: true, drawings: true, updatedAt: true, updatedBy: true, _count: { select: { receipts: { where: { ready: true } } } } },
   });
 
   return (
@@ -47,6 +47,7 @@ export default async function NotesPage() {
                   <span className="num block text-[12px] text-faint">
                     {dateTimeLabel(n.updatedAt)}
                     {n.updatedBy && ` · ${n.updatedBy}`}
+                    {n._count.receipts > 0 && ` · 첨부 ${n._count.receipts}`}
                   </span>
                 </Link>
               </li>

@@ -15,3 +15,11 @@ export const getEvents = async () =>
       },
     },
   });
+
+/** 이벤트에 연결하지 않은 결제·지출 (홈 캘린더에 같이 보여 줌) */
+export const getLoosePayments = async () =>
+  (await scoped()).expense.findMany({
+    where: { eventId: null },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    select: { id: true, title: true, date: true, paid: true, amount: true, category: true },
+  });

@@ -5,8 +5,8 @@ export type ScheduleItem = {
   kind: "event" | "task" | "due";
   id: string;
   title: string;
-  /** 어느 이벤트의 것인지 (할 일·결제) */
-  eventId: string;
+  /** 어느 이벤트의 것인지 (할 일·결제). 이벤트에 연결하지 않은 결제는 null·빈 글자 */
+  eventId: string | null;
   eventTitle: string;
   category: string;
   date: Date;
@@ -33,9 +33,11 @@ type EventRow = {
   expenses: { id: string; title: string; date: Date; paid: boolean; amount?: number | null }[];
 };
 
-/** 이벤트·할 일·결제 중 날짜가 있는 것을 한 줄씩 */
-export function scheduleItems(events: EventRow[]): ScheduleItem[] {
-  return events.flatMap((e) => {
+type LoosePayment = EventRow["expenses"][number] & { category: string };
+
+/** 이벤트·할 일·결제 중 날짜가 있는 것을 한 줄씩. loose = 이벤트에 연결하지 않은 결제 */
+export function scheduleItems(events: EventRow[], loose: LoosePayment[] = []): ScheduleItem[] {
+  const linked = events.flatMap((e): ScheduleItem[] => {
     const base = { eventId: e.id, eventTitle: e.title, category: e.category };
     return [
       ...(e.date
@@ -45,6 +47,10 @@ export function scheduleItems(events: EventRow[]): ScheduleItem[] {
       ...e.expenses.map((d) => ({ ...base, kind: "due" as const, id: d.id, title: d.title, date: d.date, done: d.paid, amount: d.amount })),
     ];
   });
+  return [
+    ...linked,
+    ...loose.map((d) => ({ kind: "due" as const, id: d.id, title: d.title, eventId: null, eventTitle: "", category: d.category, date: d.date, done: d.paid, amount: d.amount })),
+  ];
 }
 
 /**
