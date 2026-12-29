@@ -67,8 +67,10 @@ export const createEvent = async (couple: TestCouple, title: string, data: { don
   return { id: eid };
 };
 
-export const createTask = async (eventId: string, content: string, done = false): Promise<void> => {
-  await sql(`INSERT INTO "Task" (id, "eventId", content, done) VALUES ($1,$2,$3,$4)`, [id(), eventId, content, done]);
+export const createTask = async (eventId: string, content: string, done = false): Promise<{ id: string }> => {
+  const tid = id();
+  await sql(`INSERT INTO "Task" (id, "eventId", content, done) VALUES ($1,$2,$3,$4)`, [tid, eventId, content, done]);
+  return { id: tid };
 };
 
 export const createExpense = async (
@@ -93,5 +95,25 @@ export const createNote = async (couple: TestCouple, title: string): Promise<{ i
 export const createReceiptFile = async (expenseId: string, name: string, bytes: Buffer): Promise<{ id: string }> => {
   const rid = id();
   await sql(`INSERT INTO "Receipt" (id, "expenseId", mime, name, size, data, width, height, ready) VALUES ($1,$2,'application/pdf',$3,$4,$5,0,0,true)`, [rid, expenseId, name, bytes.length, bytes]);
+  return { id: rid };
+};
+
+export const createEventFile = async (eventId: string, name: string, bytes: Buffer): Promise<{ id: string }> => {
+  const rid = id();
+  await sql(`INSERT INTO "Receipt" (id, scope, "eventId", mime, name, size, data, width, height, ready) VALUES ($1,'event',$2,'application/pdf',$3,$4,$5,0,0,true)`, [rid, eventId, name, bytes.length, bytes]);
+  return { id: rid };
+};
+
+/** 할 일·메모 첨부 */
+export const createScopedFile = async (scope: "task" | "note", targetId: string, name: string, bytes: Buffer): Promise<{ id: string }> => {
+  const rid = id();
+  await sql(`INSERT INTO "Receipt" (id, scope, "${scope}Id", mime, name, size, data, width, height, ready) VALUES ($1,$2,$3,'application/pdf',$4,$5,$6,0,0,true)`, [rid, scope, targetId, name, bytes.length, bytes]);
+  return { id: rid };
+};
+
+/** 예전 방식 증빙 이미지 (줄인 JPEG, 이름·크기 없음) */
+export const createOldReceiptImage = async (expenseId: string, bytes: Buffer): Promise<{ id: string }> => {
+  const rid = id();
+  await sql(`INSERT INTO "Receipt" (id, "expenseId", mime, data, thumb, width, height) VALUES ($1,$2,'image/jpeg',$3,$3,10,10)`, [rid, expenseId, bytes]);
   return { id: rid };
 };

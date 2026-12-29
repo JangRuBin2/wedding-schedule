@@ -5,15 +5,15 @@ import { getCategories } from "@/lib/categories";
 import { dateTimeLabel, daysUntil, dueLabel, fullDate } from "@/lib/dates";
 import { deleteExpense, setPaid } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
-import { FileTile } from "@/components/FileTile";
-import { PART_LABELS, splitTitle } from "@/lib/meta";
+import { AttachmentRow } from "@/components/AttachmentRow";
+import { PART_LABELS, splitTitle, type ReceiptInfo } from "@/lib/meta";
 import { groupOf } from "@/lib/budget-groups";
 import { won } from "@/lib/money";
 import { MoveMoney } from "@/components/MoveMoney";
 
 export const dynamic = "force-dynamic";
 
-const RECEIPTS = { where: { ready: true }, orderBy: { createdAt: "asc" as const }, select: { id: true, name: true, size: true, mime: true } };
+const RECEIPTS = { where: { ready: true }, orderBy: { createdAt: "asc" as const }, select: { id: true, width: true, height: true, mime: true, name: true, size: true, createdAt: true } };
 const order = (l: string) => (PART_LABELS as readonly string[]).indexOf(l);
 
 type Pay = {
@@ -27,7 +27,7 @@ type Pay = {
   paidBy: string | null;
   payer: string | null;
   memo: string | null;
-  receipts: { id: string; name: string | null; size: number | null; mime: string }[];
+  receipts: ReceiptInfo[];
 };
 
 /**
@@ -146,23 +146,14 @@ function PayCard({ p, focus, now }: { p: Pay; focus: boolean; now: Date }) {
       </p>
       {p.memo && <p className="rounded-lg bg-paper px-3 py-2 text-[13px] whitespace-pre-wrap break-words">{p.memo}</p>}
       {p.receipts.length > 0 && (
-        <ul className="grid grid-cols-4 gap-2">
-          {p.receipts.map((r, i) => (
-            <li key={r.id}>
-              {r.name ? (
-                // 파일: PDF 는 새 탭에서 열고, 나머지는 내려받기
-                <a href={`/api/receipts/${r.id}`} target="_blank" rel="noreferrer" className="block aspect-square" title={r.name}>
-                  <FileTile name={r.name} size={r.size ?? 0} />
-                </a>
-              ) : (
-                <Link href={`/receipts/${r.id}`} className="block aspect-square overflow-hidden rounded-xl bg-paper">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/api/receipts/${r.id}?size=thumb`} alt={`${p.label} 증빙 ${i + 1}`} className="h-full w-full object-cover" />
-                </Link>
-              )}
-            </li>
-          ))}
-        </ul>
+        <section className="border-t border-line pt-2">
+          <h4 className="text-[12px] font-semibold text-sub">첨부파일</h4>
+          <ul className="ledger">
+            {p.receipts.map((r, i) => (
+              <AttachmentRow key={r.id} file={r} alt={`${p.label} 증빙 ${i + 1}`} />
+            ))}
+          </ul>
+        </section>
       )}
       <div className="flex items-center gap-2 pt-0.5">
         {!p.paid &&

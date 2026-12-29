@@ -87,6 +87,7 @@ model Event {
   photos      Photo[]
   expenses    Expense[]
   expenseGroups ExpenseGroup[]
+  receipts    Receipt[]
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -108,6 +109,7 @@ model Task {
   doneBy    String?
   createdBy String?
   sortOrder Int       @default(0)
+  receipts  Receipt[]
   createdAt DateTime  @default(now())
 
   @@index([eventId])
@@ -237,12 +239,21 @@ model Expense {
   @@index([groupId])
 }
 
-/// 지출 첨부: 증빙 이미지(영수증·계약서 사진, 줄여서 저장 + 미리보기) 또는 파일(PDF·한글·엑셀 등 5MB 까지, 그대로 저장).
-/// 저장 방식은 Photo 와 같음 (Blob 비공개, 없으면 DB 바이트). 파일은 2MB 씩 나눠 받아 data 에 이어 붙인 뒤 ready
+/// 첨부 파일: 이벤트(scope=event)·결제(budget)·할 일(task)·메모(note) 중 한 곳에 붙음 (eventId·expenseId·taskId·noteId 중 하나만). 문서·이미지를 5MB 까지 그대로 저장, 이미지는 미리보기도.
+/// 저장 방식은 Photo 와 같음 (Blob 비공개, 없으면 DB 바이트). 2MB 씩 나눠 받아 data 에 이어 붙인 뒤 ready.
+/// 예전 증빙 이미지는 줄인 JPEG 로 저장돼 있고 name·size 가 비어 있음
 model Receipt {
   id        String   @id @default(cuid())
-  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
-  expenseId String
+  /// 'event' | 'budget' | 'task' | 'note' (예전 첨부는 모두 budget)
+  scope     String   @default("budget")
+  expense   Expense? @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  expenseId String?
+  event     Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventId   String?
+  task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  taskId    String?
+  note      Note?    @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  noteId    String?
   mime      String
   url       String?
   thumbUrl  String?
@@ -251,7 +262,7 @@ model Receipt {
   /// 이미지만 (파일은 0)
   width     Int
   height    Int
-  /// 파일만: 올린 파일 이름·크기(바이트)
+  /// 올린 파일 이름(표시용, 저장 경로에는 안 씀)·크기(바이트)
   name      String?
   size      Int?
   /// 파일을 나눠 올리는 중이면 false (화면에 안 보임)
@@ -260,6 +271,9 @@ model Receipt {
   createdAt DateTime @default(now())
 
   @@index([expenseId])
+  @@index([eventId])
+  @@index([taskId])
+  @@index([noteId])
 }
 
 /// 메모 (이벤트와 따로 쓰는 자유 메모). 본문은 Tiptap 문서 JSON: 글(제목·목록·체크리스트 등) 사이에 손그림 블록이 들어감.
@@ -274,6 +288,7 @@ model Note {
   /// 본문 글만 뽑은 것 (목록 미리보기)
   text      String   @default("")
   drawings  Int      @default(0)
+  receipts  Receipt[]
   createdBy String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

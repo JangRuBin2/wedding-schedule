@@ -4,6 +4,7 @@ import type { JSONContent } from "@tiptap/core";
 import { scoped } from "@/lib/tenant";
 import { dateTimeLabel } from "@/lib/dates";
 import { noteTitle } from "@/lib/note-doc";
+import { AttachmentRow } from "@/components/AttachmentRow";
 import { NoteBody } from "@/components/notes/NoteBody";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export default async function NotePage({ params }: { params: Promise<{ id: string }> }) {
   const db = await scoped();
   const { id } = await params;
-  const n = await db.note.findUnique({ where: { id } });
+  const n = await db.note.findUnique({ where: { id }, include: { receipts: { where: { ready: true }, orderBy: { createdAt: "asc" }, select: { id: true, width: true, height: true, mime: true, name: true, size: true, createdAt: true } } } });
   if (!n) notFound();
   const edited = n.updatedAt.getTime() - n.createdAt.getTime() > 1000;
 
@@ -34,6 +35,19 @@ export default async function NotePage({ params }: { params: Promise<{ id: strin
         </header>
         <NoteBody content={n.content as JSONContent} />
       </article>
+
+      {n.receipts.length > 0 && (
+        <section>
+          <h2 className="section-title">
+            첨부파일 <small className="num">{n.receipts.length}개</small>
+          </h2>
+          <ul className="card ledger !py-1">
+            {n.receipts.map((r) => (
+              <AttachmentRow key={r.id} file={r} alt="이미지" />
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }

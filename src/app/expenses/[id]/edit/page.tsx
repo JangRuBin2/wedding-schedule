@@ -13,7 +13,7 @@ import { deleteExpenseGroup } from "../../../actions";
 
 export const dynamic = "force-dynamic";
 
-const RECEIPTS = { where: { ready: true }, orderBy: { createdAt: "asc" as const }, select: { id: true, width: true, height: true, mime: true, name: true, size: true } };
+const RECEIPTS = { where: { ready: true }, orderBy: { createdAt: "asc" as const }, select: { id: true, width: true, height: true, mime: true, name: true, size: true, createdAt: true } };
 const order = (l: string) => (PART_LABELS as readonly string[]).indexOf(l);
 
 /** 결제·지출 항목 수정 (작성 화면). 연 결제가 속한 항목의 결제 전부를 칸으로 (계약금 → 잔금 순) */

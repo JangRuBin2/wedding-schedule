@@ -47,11 +47,14 @@ export async function shrink(file: File, max: number, quality: number, maxBytes:
 }
 
 /** 목록에 네모로 보이는 미리보기. 짧은 쪽을 400px 로 맞추고 아주 긴 이미지는 가운데만 */
-export async function thumbnail(file: File) {
+export const thumbnail = async (file: File) => (await preview(file)).thumb;
+
+/** 미리보기 + 원본 크기 (원본 그대로 올리는 첨부용) */
+export async function preview(file: File) {
   const bmp = await open(file);
   try {
     const { scale, ...from } = thumbCrop(bmp.width, bmp.height);
-    return await jpeg(draw(bmp, from, scale), 0.75);
+    return { thumb: await jpeg(draw(bmp, from, scale), 0.75), w: bmp.width, h: bmp.height };
   } finally {
     bmp.close();
   }

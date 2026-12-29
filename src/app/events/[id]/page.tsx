@@ -6,7 +6,9 @@ import { colorOf, KINDS, soft } from "@/lib/meta";
 import { won } from "@/lib/money";
 import { getCategories } from "@/lib/categories";
 import { ADMIN_SECTION, suggestionsFor } from "@/lib/templates";
+import { AttachmentRow } from "@/components/AttachmentRow";
 import { CategoryDot } from "@/components/CategoryDot";
+import { PhotoGrid } from "@/components/PhotoGrid";
 import { ExpenseRow } from "@/components/ExpenseRow";
 import { OptimisticCheck } from "@/components/OptimisticCheck";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -23,9 +25,10 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
   const e = await db.event.findUnique({
     where: { id },
     include: {
-      tasks: { orderBy: [{ done: "asc" }, { date: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }] },
+      tasks: { orderBy: [{ done: "asc" }, { date: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }], include: { _count: { select: { receipts: { where: { ready: true } } } } } },
       // 사진 내용(바이트)은 빼고 id 만. 이미지는 /api/photos 에서 따로 받음
       photos: { orderBy: { createdAt: "asc" }, select: { id: true } },
+      receipts: { where: { ready: true }, orderBy: { createdAt: "asc" }, select: { id: true, width: true, height: true, mime: true, name: true, size: true, createdAt: true } },
       // 결제·지출: 낼 예정 먼저(가까운 날부터), 그다음 낸 것
       expenses: {
         orderBy: [{ paid: "asc" }, { date: "asc" }, { createdAt: "asc" }],
@@ -84,17 +87,17 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
       </header>
 
       {/* 체크리스트 */}
-      {/* 상세 내용 (메모) */}
+      {/* 메모 */}
       <section>
         <h2 className="section-title !justify-start">
-          상세 내용
+          메모
           <AddLink href={`${base}/memo`}>{e.memo ? "메모 수정" : "메모 작성"}</AddLink>
         </h2>
         <div className="rounded-[18px] bg-card/60 p-4 ring-1 ring-line">
           {e.memo ? (
             <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{e.memo}</p>
           ) : (
-            <p className="text-[14px] text-sub">내용이 없어요</p>
+            <p className="text-[14px] text-sub">메모가 없어요</p>
           )}
         </div>
       </section>
@@ -107,18 +110,27 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
           <AddLink href={`${base}/photos/new`}>+ 사진</AddLink>
         </h2>
         {e.photos.length > 0 ? (
-          <ul className="grid grid-cols-3 gap-2">
-            {e.photos.map((p) => (
-              <li key={p.id}>
-                <Link href={`/photos/${p.id}`} className="block aspect-square overflow-hidden rounded-xl bg-card ring-1 ring-line">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/api/photos/${p.id}?size=thumb`} alt="" loading="lazy" className="h-full w-full object-cover" />
-                </Link>
-              </li>
+          <PhotoGrid photos={e.photos} />
+        ) : (
+          <p className="rounded-[18px] bg-card/60 p-4 text-[14px] text-sub ring-1 ring-line">사진이 없어요</p>
+        )}
+      </section>
+
+      {/* 첨부파일 (추가·삭제는 수정 화면에서) */}
+      <section>
+        <h2 className="section-title !justify-start">
+          첨부파일
+          {e.receipts.length > 0 && <small className="num">{e.receipts.length}개</small>}
+          <AddLink href={`${base}/edit#files`}>+ 첨부</AddLink>
+        </h2>
+        {e.receipts.length > 0 ? (
+          <ul className="card ledger !py-1">
+            {e.receipts.map((r) => (
+              <AttachmentRow key={r.id} file={r} alt="이미지" />
             ))}
           </ul>
         ) : (
-          <p className="rounded-[18px] bg-card/60 p-4 text-[14px] text-sub ring-1 ring-line">사진이 없어요</p>
+          <p className="rounded-[18px] bg-card/60 p-4 text-[14px] text-sub ring-1 ring-line">첨부파일이 없어요</p>
         )}
       </section>
 
@@ -148,7 +160,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
                           )}
                           {t.content}
                         </span>
-                        {(t.date || (t.done && t.doneBy)) && (
+                        {(t.date || (t.done && t.doneBy) || t._count.receipts > 0) && (
                           <span className="num block text-[12px] text-sub">
                             {t.date && (
                               <span className={!t.done && tDays! < 0 ? "font-semibold text-spend" : ""}>
@@ -156,6 +168,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
                               </span>
                             )}
                             {t.done && t.doneBy && `${t.date ? " · " : ""}${t.doneBy}`}
+                            {t._count.receipts > 0 && `${t.date || (t.done && t.doneBy) ? " · " : ""}첨부 ${t._count.receipts}`}
                           </span>
                         )}
                       </span>

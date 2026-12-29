@@ -9,10 +9,10 @@ import { parseWon } from "@/lib/money";
 import { checkPlan } from "@/lib/allocate";
 import { budgetHref, cleanGroup, defaultGroup, groupOf, groupsOf } from "@/lib/budget-groups";
 import { THEME_COOKIE } from "@/lib/theme";
-import { blobsOfEvents, deleteBlobs, storeFileToBlob, storeImage, storePhoto } from "@/lib/photos";
-import { cleanName, fileMime, MAX_FILE } from "@/lib/attach";
-import { blobsOfExpenses } from "@/lib/receipts";
-import { COLOR_PALETTE, FALLBACK_CATEGORY, joinTitle, PART_LABELS, splitTitle } from "@/lib/meta";
+import { blobsOfEvents, deleteBlobs, storeFileToBlob, storePhoto } from "@/lib/photos";
+import { cleanName, contentOk, extOf, fileMime, fileProblem, isImageMime, MAX_ATTACHMENTS, type AttachScope } from "@/lib/attach";
+import { attachmentBlobsOfEvents, blobsOfExpenses } from "@/lib/receipts";
+import { COLOR_PALETTE, FALLBACK_CATEGORY, joinTitle, PART_LABELS } from "@/lib/meta";
 import { getCategories, validCategory } from "@/lib/categories";
 import { currentSession, getMe, ME_COOKIE } from "@/lib/me";
 import { safeBack } from "@/lib/back";
@@ -30,6 +30,10 @@ function refresh() {
 }
 
 const text = (form: FormData, key: string, max: number) => String(form.get(key) ?? "").trim().slice(0, max);
+
+type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+/** 저장한 뒤 화면(SaveForm)이 첨부를 붙일 행 id 와 갈 주소 */
+type Saved = Result<{ id: string; to: string }>;
 
 /** 작성 화면에서 저장한 뒤 보던 화면으로 (폼의 back 값, 없으면 fallback) */
 function goBack(form: FormData, fallback: string): never {
@@ -198,23 +202,15 @@ async function eventFields(form: FormData) {
   };
 }
 
-export async function createEvent(form: FormData) {
+export async function createEvent(form: FormData): Promise<Saved> {
   const db = await scoped();
   const data = await eventFields(form);
-  if (!data.title) return;
+  if (!data.title) return { ok: false, error: "제목을 입력해 주세요" };
   const last = await db.event.findFirst({ orderBy: { order: "desc" } });
   const event = await db.event.create({ data: { ...data, order: (last?.order ?? 0) + 1 } });
   refresh();
   // 캘린더의 '추가'에서 왔으면 그 날짜의 캘린더로, 아니면 만든 이벤트로 가서 체크리스트·메모를 이어서 채움
-  goBack(form, `/events/${event.id}`);
-}
-
-/** 추가 화면(/new) 하나에서 이벤트·할 일·결제 중 고른 것을 저장 */
-export async function createEntry(form: FormData) {
-  const kind = form.get("kind");
-  if (kind === "task") return addTask(form);
-  if (kind === "due") return addPayment(form);
-  return createEvent(form);
+  return { ok: true, id: event.id, to: safeBack(form.get("back"), `/events/${event.id}`) };
 }
 
 export async function updateEvent(form: FormData) {
@@ -229,7 +225,7 @@ export async function updateEvent(form: FormData) {
 
 export async function deleteEvent(id: string) {
   const db = await scoped();
-  const blobs = await blobsOfEvents(db, [id]);
+  const blobs = [...(await blobsOfEvents(db, [id])), ...(await attachmentBlobsOfEvents(db, [id]))];
   await db.event.delete({ where: { id } });
   await deleteBlobs(blobs);
   refresh();
@@ -238,12 +234,12 @@ export async function deleteEvent(id: string) {
 
 const idList = (ids: unknown) => (Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string").slice(0, 500) : []);
 
-/** 리스트 탭에서 여러 개 골라 지우기 (할 일·사진도 같이 지워짐. 결제·지출은 남고 연결만 끊김) */
+/** 리스트 탭에서 여러 개 골라 지우기 (할 일·사진·첨부도 같이 지워짐. 결제·지출은 남고 연결만 끊김) */
 export async function deleteEvents(ids: string[]) {
   const db = await scoped();
   const list = idList(ids);
   if (list.length) {
-    const blobs = await blobsOfEvents(db, list);
+    const blobs = [...(await blobsOfEvents(db, list)), ...(await attachmentBlobsOfEvents(db, list))];
     await db.event.deleteMany({ where: { id: { in: list } } });
     await deleteBlobs(blobs);
   }
@@ -296,7 +292,7 @@ export async function saveMemo(form: FormData) {
 const MAX_PHOTO = 1_500_000; // 줄인 사진 한 장 (보통 200~500KB)
 const MAX_THUMB = 200_000;
 
-/** 브라우저에서 줄인 사진(photo)과 미리보기(thumb)를 순서대로 받아 저장 */
+/** 브라우저에서 줄인 사진(photo)과 미리보기(thumb)를 순서대로 받아 저장. 저장 뒤 이동은 화면에서 */
 export async function addPhotos(form: FormData) {
   const db = await scoped();
   const eventId = text(form, "eventId", 40);
@@ -324,7 +320,6 @@ export async function addPhotos(form: FormData) {
   );
   await db.photo.createMany({ data });
   refresh();
-  redirect(`/events/${eventId}`);
 }
 
 export async function deletePhoto(id: string) {
@@ -338,15 +333,15 @@ export async function deletePhoto(id: string) {
 // ── 할 일 ──
 
 /** 할 일 추가. 추천 칩을 누르면(pick) 그 내용으로 바로 저장 */
-export async function addTask(form: FormData) {
+export async function addTask(form: FormData): Promise<Saved> {
   const db = await scoped();
   const eventId = text(form, "eventId", 40);
   const event = await db.event.findUnique({ where: { id: eventId }, include: { _count: { select: { tasks: true } } } });
-  if (!event) return;
+  if (!event) return { ok: false, error: "이벤트를 골라 주세요" };
   const picked = SUGGESTED_TASKS.find((t) => t.eventKey === event.templateKey && t.content === form.get("pick"));
   const content = picked?.content ?? text(form, "content", 200);
-  if (!content) return;
-  await db.task.create({
+  if (!content) return { ok: false, error: "할 일을 입력해 주세요" };
+  const task = await db.task.create({
     data: {
       eventId,
       content,
@@ -355,9 +350,10 @@ export async function addTask(form: FormData) {
       createdBy: await getMe(),
       sortOrder: event._count.tasks,
     },
+    select: { id: true },
   });
   refresh();
-  goBack(form, `/events/${eventId}`);
+  return { ok: true, id: task.id, to: safeBack(form.get("back"), `/events/${eventId}`) };
 }
 
 /** 이벤트의 추천 할 일 한 번에 넣기. 이미 같은 내용이 있으면 건너뜀 */
@@ -382,17 +378,27 @@ export async function updateTask(form: FormData) {
   const db = await scoped();
   const content = text(form, "content", 200);
   if (!content) return;
+  const id = text(form, "id", 40);
+  const before = await db.task.findUnique({ where: { id }, select: { eventId: true } });
+  if (!before) return;
+  // 다른 이벤트로 옮기기: 우리 커플의 이벤트인지 확인하고 그 이벤트 맨 끝으로
+  const eventId = text(form, "eventId", 40);
+  const target =
+    eventId && eventId !== before.eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, _count: { select: { tasks: true } } } }) : null;
   const task = await db.task.update({
-    where: { id: text(form, "id", 40) },
-    data: { content, date: fromYmd(form.get("date")) },
+    where: { id },
+    data: { content, date: fromYmd(form.get("date")), ...(target ? { eventId: target.id, sortOrder: target._count.tasks } : {}) },
   });
   refresh();
+  if (target) redirect(`/events/${target.id}`);
   goBack(form, `/events/${task.eventId}`);
 }
 
 export async function deleteTask(id: string, back?: string) {
   const db = await scoped();
+  const blobs = await db.receipt.findMany({ where: { taskId: id, url: { not: null } }, select: { url: true, thumbUrl: true } });
   const task = await db.task.delete({ where: { id } });
+  await deleteBlobs(blobs);
   refresh();
   redirect(safeBack(back, `/events/${task.eventId}`));
 }
@@ -422,51 +428,9 @@ export async function setPaid(id: string, paid: boolean) {
   refresh();
 }
 
-/** 추가 화면(/new)의 '결제': 증빙 없이 칸만 (증빙은 저장한 뒤 상세에서 붙임) */
-async function addPayment(form: FormData) {
-  const db = await scoped();
-  const title = text(form, "title", 60);
-  const date = fromYmd(form.get("date"));
-  const paid = form.get("status") === "paid";
-  const amount = parseWon(form.get("amount"));
-  if (!title || !date || (paid && !amount)) return;
-  const eventId = text(form, "eventId", 40) || null;
-  const event = eventId ? await db.event.findUnique({ where: { id: eventId }, select: { id: true, category: true } }) : null;
-  const me = await getMe();
-  const { base, label } = splitTitle(title);
-  const group = await db.expenseGroup.create({
-    data: { title: base, category: event?.category ?? FALLBACK_CATEGORY, eventId: event?.id ?? null, createdBy: me, updatedBy: me },
-    select: { id: true },
-  });
-  await db.expense.create({
-    data: {
-      groupId: group.id,
-      label,
-      title: joinTitle(base, label),
-      amount,
-      date,
-      paid,
-      ...(paid ? { paidAt: new Date(), paidBy: me } : {}),
-      category: event?.category ?? FALLBACK_CATEGORY,
-      eventId: event?.id ?? null,
-      memo: text(form, "memo", 1000) || null,
-      createdBy: me,
-      updatedBy: me,
-    },
-  });
-  refresh();
-  goBack(form, event ? `/events/${event.id}` : "/budget");
-}
-
 // ── 카테고리 ──
 
 /* ───────── 지출 기록 + 증빙 ───────── */
-
-/** 지출 하나에 붙일 수 있는 증빙 이미지 수 */
-const MAX_RECEIPTS = 10;
-const MAX_RECEIPT = 2_000_000; // 줄인 이미지 한 장 (글씨가 읽히게 사진보다 조금 크게 줄임)
-
-type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 /**
  * 결제·지출 항목 저장 (작성·수정 화면 둘 다). 항목(이름·카테고리·이벤트) + 결제 칸들(parts JSON: 이름·상태·금액·날짜·메모).
@@ -478,7 +442,7 @@ type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 export async function saveExpenseGroup(form: FormData): Promise<Result<{ groupId: string; ids: string[] }>> {
   const db = await scoped();
   const groupId = text(form, "groupId", 40);
-  const base = text(form, "title", 50);
+  const base = text(form, "title", 60);
   if (!base) return { ok: false, error: "항목을 입력해 주세요" };
   let raw: unknown;
   try {
@@ -521,7 +485,7 @@ export async function saveExpenseGroup(form: FormData): Promise<Result<{ groupId
     : await db.expenseGroup.create({ data: { title: base, category, eventId, createdBy: me, updatedBy: me }, select: { id: true } });
 
   const allIds = [...ids, ...gone.map((g) => g.id)];
-  const remove = form.getAll("removeReceipt").map(String).slice(0, MAX_RECEIPTS * 8);
+  const remove = form.getAll("removeReceipt").map(String).slice(0, MAX_ATTACHMENTS * 8);
   const removed = remove.length && allIds.length
     ? await db.receipt.findMany({ where: { id: { in: remove }, expenseId: { in: ids } }, select: { id: true, url: true, thumbUrl: true } })
     : [];
@@ -547,48 +511,33 @@ export async function saveExpenseGroup(form: FormData): Promise<Result<{ groupId
   return { ok: true, groupId: group.id, ids: (results.slice(0, parts.length) as { id: string }[]).map((c) => c.id) };
 }
 
-/** 증빙 이미지 한 장 추가. 여러 장이면 작성 화면이 한 장씩 부름 (요청 크기 한도 4MB 안에 들게) */
-export async function addReceipt(form: FormData): Promise<Result> {
-  const db = await scoped();
-  const expenseId = text(form, "expenseId", 40);
-  const photo = form.get("photo");
-  const thumb = form.get("thumb");
-  if (!(photo instanceof File) || !(thumb instanceof File) || photo.type !== "image/jpeg" || thumb.type !== "image/jpeg")
-    return { ok: false, error: "이미지 형식이 맞지 않아요" };
-  if (photo.size > MAX_RECEIPT || thumb.size > MAX_THUMB) return { ok: false, error: "이미지가 너무 커요" };
-  const count = await db.receipt.count({ where: { expenseId } });
-  if (!(await db.expense.findUnique({ where: { id: expenseId }, select: { id: true } }))) return { ok: false, error: "지워진 지출이에요" };
-  if (count >= MAX_RECEIPTS) return { ok: false, error: `증빙은 지출 하나에 ${MAX_RECEIPTS}장까지예요` };
-  const me = await getMe();
-  const stored = await storeImage(`receipts/${expenseId}`, photo, thumb);
-  const size = (k: string) => Math.min(10000, Math.max(1, Number(form.get(k)) || 1));
-  await db.$transaction([
-    db.receipt.create({ data: { expenseId, mime: "image/jpeg", ...stored, width: size("w"), height: size("h"), createdBy: me } }),
-    // 증빙을 붙인 것도 수정으로 남김 (상세의 수정일·수정자)
-    db.expense.update({ where: { id: expenseId }, data: { updatedBy: me } }),
-  ]);
-  refresh();
-  return { ok: true };
-}
-
-/* 첨부 파일 (PDF·한글·엑셀 등): 시작 → 2MB 조각 이어 붙이기 → 끝내기. 이미지는 위 addReceipt 로 줄여서 */
+/* 첨부 파일 (이벤트·결제·할 일·메모 공통, 문서·이미지): 시작 → 2MB 조각 이어 붙이기 → 끝내기. 실패하면 취소로 올리다 만 것을 지움 */
 
 const CHUNK_MAX = 2_200_000;
 
-/** 파일 첨부 시작: 형식·크기·개수를 확인하고 비어 있는(ready=false) 첨부 행을 만듦 */
-export async function startReceiptFile(expenseId: string, file: { name: string; size: number }): Promise<Result<{ id: string }>> {
+/** 파일 첨부 시작: 형식·크기·개수를 확인하고 비어 있는(ready=false) 첨부 행을 만듦. targetId = 붙일 이벤트·결제·할 일·메모 id */
+export async function startReceiptFile(scope: AttachScope, targetId: string, file: { name: string; size: number; type: string }): Promise<Result<{ id: string }>> {
   const db = await scoped();
   const name = cleanName(String(file?.name ?? ""));
   const size = Math.floor(Number(file?.size));
-  const mime = fileMime(name);
-  if (!mime) return { ok: false, error: `${name}: 이 형식은 첨부할 수 없어요 (PDF·한글·워드·엑셀·파워포인트·txt·csv·zip)` };
-  if (!(size > 0 && size <= MAX_FILE)) return { ok: false, error: `${name}: 파일은 5MB 까지 첨부할 수 있어요` };
-  if (!(await db.expense.findUnique({ where: { id: String(expenseId) }, select: { id: true } }))) return { ok: false, error: "지워진 결제예요" };
+  const problem = fileProblem({ name, size, type: String(file?.type ?? "") });
+  if (problem) return { ok: false, error: problem };
+  const id = String(targetId);
+  const one = { where: { id }, select: { id: true } };
+  const targets = {
+    event: { gone: "지워진 이벤트예요", find: () => db.event.findUnique(one), fk: { eventId: id } },
+    budget: { gone: "지워진 결제예요", find: () => db.expense.findUnique(one), fk: { expenseId: id } },
+    task: { gone: "지워진 할 일이에요", find: () => db.task.findUnique(one), fk: { taskId: id } },
+    note: { gone: "지워진 메모예요", find: () => db.note.findUnique(one), fk: { noteId: id } },
+  };
+  if (!Object.hasOwn(targets, scope)) return { ok: false, error: "첨부할 곳을 찾지 못했어요" };
+  const { gone, find, fk: target } = targets[scope];
+  if (!(await find())) return { ok: false, error: gone };
   // 중간에 끊겨 남은 조각은 정리
-  await db.receipt.deleteMany({ where: { expenseId, ready: false, createdAt: { lt: new Date(Date.now() - 60 * 60 * 1000) } } });
-  if ((await db.receipt.count({ where: { expenseId } })) >= MAX_RECEIPTS) return { ok: false, error: `첨부는 하나에 ${MAX_RECEIPTS}개까지예요` };
+  await db.receipt.deleteMany({ where: { ...target, ready: false, createdAt: { lt: new Date(Date.now() - 60 * 60 * 1000) } } });
+  if ((await db.receipt.count({ where: target })) >= MAX_ATTACHMENTS) return { ok: false, error: `첨부는 하나에 ${MAX_ATTACHMENTS}개까지예요` };
   const r = await db.receipt.create({
-    data: { expenseId, mime, name, size, data: new Uint8Array(0), ready: false, width: 0, height: 0, createdBy: await getMe() },
+    data: { ...target, scope, mime: fileMime(name)!, name, size, data: new Uint8Array(0), ready: false, width: 0, height: 0, createdBy: await getMe() },
     select: { id: true },
   });
   return { ok: true, id: r.id };
@@ -614,18 +563,58 @@ export async function appendReceiptChunk(form: FormData): Promise<Result> {
   return { ok: false, error: "파일을 올리다 끊겼어요. 다시 시도해 주세요" };
 }
 
-/** 다 받았으면 Blob 으로 옮기고(연결돼 있으면) 보이게 함 */
-export async function finishReceiptFile(id: string): Promise<Result> {
+/** 다 받았으면 내용을 확인하고 Blob 으로 옮겨(연결돼 있으면) 보이게 함. 이미지는 브라우저가 만든 미리보기(thumb)도 같이 */
+export async function finishReceiptFile(form: FormData): Promise<Result> {
   const db = await scoped();
-  const r = await db.receipt.findUnique({ where: { id: String(id) }, select: { id: true, expenseId: true, name: true, size: true, mime: true, data: true, ready: true } });
+  const r = await db.receipt.findUnique({
+    where: { id: text(form, "id", 40) },
+    select: { id: true, scope: true, expenseId: true, eventId: true, taskId: true, noteId: true, name: true, size: true, mime: true, data: true, ready: true },
+  });
   if (!r || r.ready || !r.data) return { ok: false, error: "파일을 찾지 못했어요" };
   if (r.data.length !== r.size) return { ok: false, error: "파일을 다 받지 못했어요. 다시 시도해 주세요" };
-  const url = await storeFileToBlob(`receipts/${r.expenseId}`, r.name ?? "file", r.data, r.mime);
-  const me = await getMe();
-  await db.$transaction([
-    db.receipt.update({ where: { id: r.id }, data: { ready: true, ...(url ? { url, data: null } : {}) } }),
-    db.expense.update({ where: { id: r.expenseId }, data: { updatedBy: me } }),
-  ]);
+  const name = r.name ?? "file";
+  if (!contentOk(name, r.data)) return { ok: false, error: `${name}: 확장자와 파일 내용이 달라요` };
+  const image = isImageMime(r.mime);
+  const thumb = form.get("thumb");
+  if (image && !(thumb instanceof File && thumb.type === "image/jpeg" && thumb.size <= MAX_THUMB)) return { ok: false, error: "이미지 미리보기를 만들지 못했어요" };
+  const small = image ? (thumb as File) : null;
+  const px = (k: string) => (image ? Math.min(100_000, Math.max(1, Math.floor(Number(form.get(k))) || 1)) : 0);
+  const stored = await storeFileToBlob(`attachments/${r.scope}/${r.eventId ?? r.expenseId ?? r.taskId ?? r.noteId}`, extOf(name), r.data, r.mime, small);
+  try {
+    const save = db.receipt.update({
+      where: { id: r.id, ready: false },
+      data: {
+        ready: true,
+        width: px("w"),
+        height: px("h"),
+        ...(stored ? { ...stored, data: null } : small ? { thumb: new Uint8Array(await small.arrayBuffer()) } : {}),
+      },
+    });
+    // 결제에 첨부를 붙인 것도 수정으로 남김 (상세의 수정일·수정자)
+    if (r.expenseId) await db.$transaction([save, db.expense.update({ where: { id: r.expenseId }, data: { updatedBy: await getMe() } })]);
+    else await save;
+  } catch (e) {
+    // 행을 못 남겼으면 방금 올린 파일도 지움 (주인 없는 파일 방지)
+    if (stored) await deleteBlobs([stored]);
+    throw e;
+  }
+  refresh();
+  return { ok: true };
+}
+
+/** 올리다 실패한 첨부 지우기 (아직 다 안 올라간 것만) */
+export async function cancelReceiptFile(id: string): Promise<void> {
+  const db = await scoped();
+  await db.receipt.deleteMany({ where: { id: String(id), ready: false } });
+}
+
+/** 이벤트·할 일·메모 첨부 하나 지우기 (행 + 파일). 결제 첨부는 결제를 저장할 때 같이 지움 (saveExpenseGroup) */
+export async function deleteReceipt(id: string): Promise<Result> {
+  const db = await scoped();
+  const r = await db.receipt.findUnique({ where: { id: String(id), scope: { not: "budget" } }, select: { id: true, url: true, thumbUrl: true } });
+  if (!r) return { ok: false, error: "이미 지워진 첨부예요" };
+  await db.receipt.deleteMany({ where: { id: r.id } });
+  await deleteBlobs([r]);
   refresh();
   return { ok: true };
 }
@@ -683,7 +672,9 @@ export async function saveNote(input: { id?: string; title?: string; content: st
 
 export async function deleteNote(id: string) {
   const db = await scoped();
+  const blobs = await db.receipt.findMany({ where: { noteId: id, url: { not: null } }, select: { url: true, thumbUrl: true } });
   await db.note.deleteMany({ where: { id } });
+  await deleteBlobs(blobs);
   refresh();
   redirect("/notes");
 }
@@ -699,21 +690,21 @@ function newCategoryGroup(cats: Awaited<ReturnType<typeof getCategories>>, name:
   return groupsOf(cats).includes(byName) ? byName : defaultGroup(cats);
 }
 
-export async function addCategory(form: FormData) {
+export async function addCategory(form: FormData): Promise<Saved> {
   const db = await scoped();
   const { name, color } = categoryFields(form);
-  if (!name) return;
+  if (!name) return { ok: false, error: "카테고리 이름을 입력해 주세요" };
   const cats = await getCategories();
-  if (cats.some((c) => c.name === name)) throw new Error(`'${name}' 카테고리가 이미 있어요`);
+  if (cats.some((c) => c.name === name)) return { ok: false, error: `'${name}' 카테고리가 이미 있어요` };
   // '기타' 바로 앞에 넣어서 기타는 늘 맨 끝
   const fallback = cats.find((c) => c.name === FALLBACK_CATEGORY);
   const last = Math.max(0, ...cats.filter((c) => c.name !== FALLBACK_CATEGORY).map((c) => c.order));
-  await db.$transaction([
+  const [created] = await db.$transaction([
     db.category.create({ data: { name, color, order: last + 1, budgetGroup: newCategoryGroup(cats, name) } }),
     ...(fallback && fallback.order <= last + 1 ? [db.category.update({ where: { id: fallback.id }, data: { order: last + 2 } })] : []),
   ]);
   refresh();
-  goBack(form, "/settings/categories");
+  return { ok: true, id: created.id, to: safeBack(form.get("back"), "/settings/categories") };
 }
 
 /**
@@ -741,14 +732,14 @@ export async function addBudgetCategory(rawName: string, rawGroup?: string): Pro
 }
 
 /** 이름을 바꾸면 그 카테고리의 이벤트도 같이 바꿈. '기타'는 색만 바꿀 수 있음 */
-export async function updateCategory(form: FormData) {
+export async function updateCategory(form: FormData): Promise<Saved> {
   const db = await scoped();
   const cat = await db.category.findUnique({ where: { id: text(form, "id", 40) } });
-  if (!cat) return;
+  if (!cat) return { ok: false, error: "지워진 카테고리예요" };
   const { name: input, color } = categoryFields(form);
   const name = cat.name === FALLBACK_CATEGORY ? cat.name : input;
-  if (!name) return;
-  if (name !== cat.name && (await db.category.findFirst({ where: { name } }))) throw new Error(`'${name}' 카테고리가 이미 있어요`);
+  if (!name) return { ok: false, error: "카테고리 이름을 입력해 주세요" };
+  if (name !== cat.name && (await db.category.findFirst({ where: { name } }))) return { ok: false, error: `'${name}' 카테고리가 이미 있어요` };
   await db.$transaction([
     // 분류가 비어 있으면 이름으로 정해지니까, 이름을 바꿔도 분류가 안 바뀌게 지금 분류를 적어 둠
     db.category.update({ where: { id: cat.id }, data: { name, color, budgetGroup: groupOf(cat) } }),
@@ -757,20 +748,32 @@ export async function updateCategory(form: FormData) {
     db.expenseGroup.updateMany({ where: { category: cat.name }, data: { category: name } }),
   ]);
   refresh();
-  redirect("/settings/categories");
+  return { ok: true, id: cat.id, to: "/settings/categories" };
 }
 
-/** 지우면 그 카테고리의 이벤트는 '기타'로. '기타'는 못 지움 */
+/**
+ * 카테고리 삭제. 그 카테고리의 이벤트(할 일·사진·첨부)와 결제·지출(첨부)도 같이 지움 — 화면에서 확인 창으로 먼저 알림.
+ * 지우는 이벤트에 연결된 다른 카테고리의 결제는 남고 연결만 끊김. '기타'는 못 지움
+ */
 export async function deleteCategory(id: string) {
   const db = await scoped();
   const cat = await db.category.findUnique({ where: { id } });
   if (!cat || cat.name === FALLBACK_CATEGORY) return;
+  const where = { category: cat.name };
+  const [events, expenses] = await Promise.all([
+    db.event.findMany({ where, select: { id: true } }),
+    db.expense.findMany({ where: { OR: [where, { group: { is: where } }] }, select: { id: true } }),
+  ]);
+  const eventIds = events.map((e) => e.id);
+  const expenseIds = expenses.map((x) => x.id);
+  const blobs = [...(await blobsOfEvents(db, eventIds)), ...(await attachmentBlobsOfEvents(db, eventIds)), ...(await blobsOfExpenses(db, expenseIds))];
   await db.$transaction([
-    db.event.updateMany({ where: { category: cat.name }, data: { category: FALLBACK_CATEGORY } }),
-    db.expense.updateMany({ where: { category: cat.name }, data: { category: FALLBACK_CATEGORY } }),
-    db.expenseGroup.updateMany({ where: { category: cat.name }, data: { category: FALLBACK_CATEGORY } }),
+    db.expense.deleteMany({ where: { id: { in: expenseIds } } }),
+    db.expenseGroup.deleteMany({ where }),
+    db.event.deleteMany({ where: { id: { in: eventIds } } }),
     db.category.delete({ where: { id } }),
   ]);
+  await deleteBlobs(blobs);
   refresh();
   redirect("/settings/categories");
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { del, get, put } from "@vercel/blob";
 import { prisma } from "./db";
 import type { ScopedDb } from "./tenant";
@@ -18,7 +19,7 @@ async function upload(pathname: string, body: Buffer | Blob, contentType: string
 /** 줄인 사진·미리보기 저장할 곳 (Photo 행에 넣을 값) */
 export const storePhoto = (eventId: string, photo: Blob, thumb: Blob) => storeImage(`photos/${eventId}`, photo, thumb);
 
-/** 줄인 이미지·미리보기를 Blob 의 dir 아래(또는 DB 바이트로) 저장. Photo·Receipt 행에 그대로 넣을 값 */
+/** 줄인 이미지·미리보기를 Blob 의 dir 아래(또는 DB 바이트로) 저장. Photo 행에 그대로 넣을 값 */
 export async function storeImage(dir: string, photo: Blob, thumb: Blob) {
   if (blobEnabled()) {
     const [url, thumbUrl] = await Promise.all([
@@ -35,10 +36,25 @@ export async function storeImage(dir: string, photo: Blob, thumb: Blob) {
   };
 }
 
-/** 첨부 파일 하나를 Blob 의 dir 아래에 그대로 저장하고 주소를 돌려줌 (Blob 을 안 쓰면 null → DB 바이트 그대로) */
-export async function storeFileToBlob(dir: string, name: string, bytes: Uint8Array, contentType: string) {
+/**
+ * 첨부 파일(과 이미지 미리보기)을 Blob 의 dir 아래에 저장하고 주소를 돌려줌 (Blob 을 안 쓰면 null → DB 바이트 그대로).
+ * 저장 이름은 UUID + 확장자 (올린 파일 이름은 경로에 안 씀). 하나라도 실패하면 올라간 것도 지움
+ */
+export async function storeFileToBlob(dir: string, ext: string, bytes: Uint8Array, contentType: string, thumb: Blob | null) {
   if (!blobEnabled()) return null;
-  return upload(`${dir}/${name}`, Buffer.from(bytes), contentType);
+  const key = `${dir}/${randomUUID()}`;
+  const [file, small] = await Promise.allSettled([
+    upload(`${key}.${ext}`, Buffer.from(bytes), contentType),
+    thumb ? upload(`${key}-thumb.jpg`, thumb, "image/jpeg") : null,
+  ]);
+  const url = file.status === "fulfilled" ? file.value : null;
+  const thumbUrl = small.status === "fulfilled" ? small.value : null;
+  const failed = [file, small].find((r) => r.status === "rejected");
+  if (failed) {
+    await deleteBlobs([{ url, thumbUrl }]);
+    throw failed.reason;
+  }
+  return { url, thumbUrl };
 }
 
 /** 사진 내용 (Response 본문으로 바로 쓸 수 있게). 없거나 우리 커플 것이 아니면 null */

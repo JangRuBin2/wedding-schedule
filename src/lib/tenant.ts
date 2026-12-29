@@ -9,7 +9,7 @@ import { kakaoEnabled, readSession, SESSION_COOKIE } from "./session";
  * 이 DB 는 모든 질의에 '지금 커플 것만' 조건을 자동으로 붙여서, 질의 하나를 빼먹어도 남의 데이터가 섞이지 않음.
  *
  * - 직접 coupleId 가 있는 것: Category · Event · Expense · ExpenseGroup · Note
- * - 부모를 따라가는 것: Task·Photo(→ Event), Receipt(→ Expense). 만들 때 부모가 우리 커플 것인지 확인
+ * - 부모를 따라가는 것: Task·Photo(→ Event), Receipt(→ Expense·Event·Note 또는 Task → Event). 만들 때 부모가 우리 커플 것인지 확인
  * - Couple · User 는 여기서 걸러지지 않음 (가입·초대·계정 화면에서 직접 다룸)
  *
  * 카카오 로그인을 안 쓰는 모드(비밀번호 잠금·로컬 개발)는 커플 하나(LEGACY_COUPLE)만 있는 예전 방식 그대로
@@ -17,10 +17,16 @@ import { kakaoEnabled, readSession, SESSION_COOKIE } from "./session";
 export const LEGACY_COUPLE = "legacy";
 
 const OWN = new Set(["Category", "Event", "Expense", "ExpenseGroup", "Note"]);
-const VIA: Record<string, { rel: string; fk: string; parent: "event" | "expense" }> = {
-  Task: { rel: "event", fk: "eventId", parent: "event" },
-  Photo: { rel: "event", fk: "eventId", parent: "event" },
-  Receipt: { rel: "expense", fk: "expenseId", parent: "expense" },
+/** 부모가 여러 종류면(Receipt) 그중 딱 하나에 붙음 */
+const VIA: Record<string, { rel: "event" | "expense" | "task" | "note"; fk: string }[]> = {
+  Task: [{ rel: "event", fk: "eventId" }],
+  Photo: [{ rel: "event", fk: "eventId" }],
+  Receipt: [
+    { rel: "expense", fk: "expenseId" },
+    { rel: "event", fk: "eventId" },
+    { rel: "task", fk: "taskId" },
+    { rel: "note", fk: "noteId" },
+  ],
 };
 const UNIQUE_WHERE = new Set(["findUnique", "findUniqueOrThrow", "update", "delete", "upsert"]);
 const WHERE_OPS = new Set([...UNIQUE_WHERE, "findFirst", "findFirstOrThrow", "findMany", "count", "aggregate", "groupBy", "updateMany", "deleteMany", "updateManyAndReturn"]);
@@ -29,15 +35,23 @@ export class TenantError extends Error {}
 
 type Rec = Record<string, unknown>;
 
-async function ownsParent(model: string, coupleId: string, ids: unknown[]) {
+async function ownsParent(model: string, coupleId: string, rows: Rec[]) {
   const via = VIA[model];
-  const list = [...new Set(ids)];
-  if (list.some((id) => typeof id !== "string")) throw new TenantError(`${model}: 부모 id 가 없어요`);
-  const n =
-    via.parent === "event"
-      ? await prisma.event.count({ where: { id: { in: list as string[] }, coupleId } })
-      : await prisma.expense.count({ where: { id: { in: list as string[] }, coupleId } });
-  if (n !== list.length) throw new TenantError(`${model}: 다른 커플의 데이터예요`);
+  if (rows.some((r) => via.filter((v) => typeof r[v.fk] === "string").length !== 1)) throw new TenantError(`${model}: 부모 id 가 없어요`);
+  for (const { rel, fk } of via) {
+    const list = [...new Set(rows.map((r) => r[fk]).filter((id): id is string => typeof id === "string"))];
+    if (!list.length) continue;
+    const where = { id: { in: list }, coupleId };
+    const n =
+      rel === "event"
+        ? await prisma.event.count({ where })
+        : rel === "expense"
+          ? await prisma.expense.count({ where })
+          : rel === "note"
+            ? await prisma.note.count({ where })
+            : await prisma.task.count({ where: { id: { in: list }, event: { is: { coupleId } } } });
+    if (n !== list.length) throw new TenantError(`${model}: 다른 커플의 데이터예요`);
+  }
 }
 
 /** 커플 하나로 범위를 좁힌 Prisma 클라이언트 */
@@ -51,7 +65,8 @@ export function scopedClient(coupleId: string) {
           const via = VIA[model];
           if (!own && !via) return query(args);
           const a = { ...(args as Rec) };
-          const filter: Rec = own ? { coupleId } : { [via.rel]: { is: { coupleId } } };
+          const viaFilter = (v: (typeof via)[number]): Rec => ({ [v.rel]: { is: v.rel === "task" ? { event: { is: { coupleId } } } : { coupleId } } });
+          const filter: Rec = own ? { coupleId } : via.length === 1 ? viaFilter(via[0]) : { OR: via.map(viaFilter) };
 
           if (WHERE_OPS.has(operation)) {
             const where = (a.where ?? {}) as Rec;
@@ -62,13 +77,13 @@ export function scopedClient(coupleId: string) {
             const key = operation === "create" ? "data" : "create";
             const data = { ...(a[key] as Rec) };
             if (own) data.coupleId = coupleId;
-            else await ownsParent(model, coupleId, [data[via.fk]]);
+            else await ownsParent(model, coupleId, [data]);
             a[key] = data;
           }
           if (operation === "createMany" || operation === "createManyAndReturn") {
             const rows = (Array.isArray(a.data) ? a.data : [a.data]) as Rec[];
             if (own) a.data = rows.map((r) => ({ ...r, coupleId }));
-            else await ownsParent(model, coupleId, rows.map((r) => r[via.fk]));
+            else await ownsParent(model, coupleId, rows);
           }
           if ((operation === "update" || operation === "updateMany" || operation === "upsert") && own) {
             // 다른 커플로 옮기는 수정은 막음

@@ -26,7 +26,7 @@ e2e/
     access.spec.ts        로그인 이동, 로그인 없이 열리는 주소, 로그인 화면 보안
     isolation.spec.ts     다른 커플 데이터는 주소를 알아도 안 보임
   ui/                     desktop(1440)·mobile(430, 터치) 두 번 돈다
-    onboarding / invite / payments / attachments / notes / reorder / support
+    onboarding / invite / payments / attachments / event-attachments / forms / notes / reorder / support
 ```
 
 | 프로젝트  | 대상        | 폭                          |

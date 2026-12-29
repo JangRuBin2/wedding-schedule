@@ -15,7 +15,7 @@ export type CalItem = {
   kind: Kind;
   label: string;
   category: string;
-  /** 할 일·결제가 속한 이벤트 이름 */
+  /** 할 일·결제가 속한 이벤트 이름 (연결 안 한 결제는 빈 글자) */
   eventTitle: string;
   /** '오전 10:00 - 오후 12:00' (없으면 하루 종일) */
   time?: string;
@@ -297,7 +297,7 @@ function ItemRow({ it, compact = false }: { it: CalItem; compact?: boolean }) {
           <span className={`block truncate text-[15px] font-semibold ${it.done ? "text-sub line-through" : ""}`}>{it.label}</span>
           <span className="block truncate text-[12px] text-sub">
             {it.category}
-            {it.kind !== "event" && ` · ${it.eventTitle}`}
+            {it.kind !== "event" && it.eventTitle && ` · ${it.eventTitle}`}
             {it.amount && ` · ${it.amount}`}
             {it.place && ` · ${it.place}`}
           </span>

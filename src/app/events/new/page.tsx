@@ -1,7 +1,7 @@
 import { fromYmd } from "@/lib/dates";
 import { getCategories } from "@/lib/categories";
 import { EventFields } from "@/components/EventFields";
-import { SubmitButton } from "@/components/SubmitButton";
+import { SaveForm } from "@/components/SaveForm";
 import { WriteHeader } from "@/components/WriteHeader";
 import { createEvent } from "../../actions";
 
@@ -15,11 +15,10 @@ export default async function NewEventPage({ searchParams }: { searchParams: SP 
   const date = typeof sp.date === "string" && fromYmd(sp.date) ? sp.date : "";
   return (
     <main className="space-y-6">
-      <WriteHeader back={date ? `/?date=${date}` : "/events"} backLabel="취소" title="이벤트 추가" sub="저장한 뒤 체크리스트, 결제, 사진을 추가할 수 있어요" />
-      <form action={createEvent} className="card space-y-5">
+      <WriteHeader back={date ? `/?date=${date}` : "/events"} backLabel="취소" title="이벤트 추가" sub="저장한 뒤 체크리스트, 결제를 추가할 수 있어요" />
+      <SaveForm action={createEvent} photos attach={{ scope: "event", label: "이벤트" }}>
         <EventFields categories={cats} v={{ date, category: typeof sp.category === "string" ? sp.category : undefined }} />
-        <SubmitButton pendingText="저장 중…" className="w-full">저장</SubmitButton>
-      </form>
+      </SaveForm>
     </main>
   );
 }
